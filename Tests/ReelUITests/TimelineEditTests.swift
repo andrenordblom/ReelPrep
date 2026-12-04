@@ -34,6 +34,28 @@ import ReelCore
         #expect(p.clips.map(\.name) == ["A", "D", "B", "C"])
     }
 
+    @Test func growingCutEatsTheEmptySlotAfterIt() {
+        let p = ReelProject()
+        p.projectsFolder = nil
+        let a = clip("A"), b = clip("B"), c = clip("C"), gap = ClipInfo.placeholder()
+        p.setClipsForTesting([a, b, gap, c])
+        p.setSongForTesting(SongInfo(url: URL(fileURLWithPath: "/tmp/song.m4a"), name: "song", duration: RationalTime(30),
+                                     channels: 2, sampleRate: 44100), beats: (1...59).map { Double($0) * 0.5 })
+        p.halfBeatCounts = [a.url: 4, b.url: 4, gap.url: 8, c.url: 4]
+        func start(_ u: URL) -> Int64? { p.slot(for: u, in: p.plan)?.startFrame }
+        let cAt = start(c.url)
+        let r = try! #require(p.beginResize(b.url))
+        p.resize(b.url, to: 8, from: r)           // half the slot eaten: C stays put
+        #expect(p.halfBeatCounts[gap.url] == 4 && start(c.url) == cAt)
+        p.resize(b.url, to: 12, from: r)          // all of it: the slot is gone, C still put
+        #expect(!p.clips.contains { $0.url == gap.url } && start(c.url) == cAt)
+        p.resize(b.url, to: 14, from: r)          // beyond it: C moves along
+        #expect(start(c.url)! > cAt!)
+        p.resize(b.url, to: 6, from: r)           // back: the slot comes back where it was
+        #expect(p.clips.map(\.url) == [a.url, b.url, gap.url, c.url])
+        #expect(p.halfBeatCounts[gap.url] == 6 && start(c.url) == cAt)
+    }
+
     @Test func framingAndBeatEditsShareOneHistory() {
         let p = ReelProject()
         let a = clip("A")

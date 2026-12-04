@@ -221,3 +221,6 @@ Choices made here:
 - Dragging a cut's end: it grows only as far as no clip falls off that was in the reel when the drag began.
 - Not squeezed below the shortest cut (about 1 s) on purpose: half-beat cuts (~0.25 s) would flash by.
   Lower "min" in the toolbar to let more give way.
+- Then (the user): a cut dragged longer eats into the first empty slot after it, so the cuts after the slot
+  stay put, as dropping a clip into the reel already did. Fully eaten, the slot is removed; dragged back in the
+  same drag, it comes back where it was. Past the slot, the cuts after it move along and the wall applies.

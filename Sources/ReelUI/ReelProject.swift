@@ -446,18 +446,64 @@ public final class ReelProject {
         clearUndo()
     }
 
-    /// How many clips would fall off the end with `url`'s cut `halfBeats` long (for the cut-edge drag).
-    public func spilledCount(if url: URL, halfBeats: Int) -> Int {
-        guard let song else { return 0 }
-        var counts: [Int: Int] = [:], wanted: [Int: Double] = [:]
-        let reel = reelClips
-        for (i, c) in reel.enumerated() {
-            if let n = c.url == url ? halfBeats : halfBeatCounts[c.url] { counts[i] = n }
-            if let w = inPoints[c.url] { wanted[i] = w }
+    /// A cut's length as a drag on its end began, and the empty slot that takes up the change.
+    public struct Resize: Sendable {
+        public var halfBeats: Int
+        /// The first empty slot after the cut, its place in `clips` and its length then.
+        public var gap: URL?
+        public var gapIndex = 0
+        public var gapHalves = 0
+        /// Clips left over at the end then (a drag never adds to them).
+        public var spilled = 0
+    }
+
+    public func beginResize(_ url: URL) -> Resize? {
+        let plan = self.plan
+        guard let s = slot(for: url, in: plan), let i = clips.firstIndex(where: { $0.url == url }) else { return nil }
+        var r = Resize(halfBeats: s.halfBeats, spilled: spilled(plan).count)
+        if let g = clips[(i + 1)...].firstIndex(where: { $0.isPlaceholder && !excluded.contains($0.url) }),
+           let gs = slot(for: clips[g].url, in: plan) {
+            r.gap = clips[g].url
+            r.gapIndex = g
+            r.gapHalves = gs.halfBeats
         }
-        let p = EditPlanner.plan(clips: reel, beats: beats.beats.times, songDuration: song.duration.seconds,
-                                 settings: settings, inPoints: wanted, halfBeatCounts: counts)
-        return spilled(p).count
+        return r
+    }
+
+    /// Makes `url`'s cut `halfBeats` long (a drag on its end). The first empty slot after it gives up what the cut
+    /// gains (and takes what it gives back), so the cuts after the slot stay where they are; once the slot is
+    /// eaten it's gone (back again if the drag comes back), and the cuts after it move along. The song's end is a
+    /// wall: the cut grows only as far as no clip falls off that was in the reel when the drag began.
+    public func resize(_ url: URL, to halfBeats: Int, from start: Resize) {
+        func apply(_ n: Int) {
+            if let g = start.gap {
+                let left = start.gapHalves - (n - start.halfBeats)
+                let at = clips.firstIndex { $0.url == g }
+                if left >= 1 {
+                    if at == nil { clips.insert(.placeholder(id: g), at: min(start.gapIndex, clips.count)) }
+                    if halfBeatCounts[g] != left { halfBeatCounts[g] = left }
+                } else if let at {
+                    clips.remove(at: at)
+                    halfBeatCounts[g] = nil
+                }
+            }
+            if halfBeatCounts[url] != n { halfBeatCounts[url] = n }
+        }
+        var n = max(1, halfBeats)
+        apply(n)
+        while n > start.halfBeats, spilled(plan).count > start.spilled {
+            n -= 1
+            apply(n)
+        }
+    }
+
+    /// Tests: a song with these beats, as if loaded (no undo step).
+    func setSongForTesting(_ info: SongInfo, beats times: [Double]) {
+        recording = false
+        song = info
+        beats.restore(BeatList(times, duration: info.duration.seconds))
+        recording = true
+        clearUndo()
     }
 
     /// Clips in the reel that don't fit the song (after the last cut, shown greyed on the timeline).

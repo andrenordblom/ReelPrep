@@ -39,7 +39,8 @@ for this Mac).
   - **Logo layer:** the intro and outro logos. Drag their yellow edges to another beat or half beat;
     right-click to switch either off.
   - **Video track:** the cuts on the beats. Drag a cut's yellow right edge to snap it to another beat or
-    half beat (the fainter dashed marks). A ◀◀ badge marks a reversed cut. The song's end is a wall: when
+    half beat (the fainter dashed marks). A ◀◀ badge marks a reversed cut. A cut that grows eats into the
+    first empty slot after it, so the cuts after the slot stay put (dragged back, the slot comes back). The song's end is a wall: when
     cuts would push clips off it, the cuts nearest the end give way first, a beat at a time down to the
     shortest cut (min length), and a dragged edge stops where nothing more can give way. Clips still left
     over show greyed after the end ("Doesn't fit").
