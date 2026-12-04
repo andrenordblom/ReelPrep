@@ -207,3 +207,17 @@ Choices made here:
 - Limits: Final Cut edits aren't read; files with "%" in the name went to Final Cut as hard links under
   other names and come back as empty slots; the beats are the song's (from the beat store), so cuts may
   shift if the beats were edited and not saved.
+
+## 2026-12-04 — The song's end is a wall
+
+- The user: clips that fell off the end of the timeline seemed gone; the end should be a hard wall, not a
+  cliff, with cuts squeezed to beats or half beats.
+- The planner: when a clip would be left over at the song's end (or the length limit), the last cut that fits
+  takes what's left if that is at least the shortest cut; then the cuts before it give way, the last one
+  first, a beat at a time (lengths stay on beats and half beats) down to the shortest cut (`minCutLength`,
+  at least one beat). Only when every cut is down to that does a clip fall off. The squeeze is worked out on
+  each plan, not stored: drag a cut shorter again and the squeezed cuts get their length back. Fixed cuts
+  don't give way.
+- Dragging a cut's end: it grows only as far as no clip falls off that was in the reel when the drag began.
+- Not squeezed below the shortest cut (about 1 s) on purpose: half-beat cuts (~0.25 s) would flash by.
+  Lower "min" in the toolbar to let more give way.

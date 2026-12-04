@@ -124,23 +124,33 @@ public enum EditPlanner {
         let start = -2   // the reel's first frame: as if a beat before the first one
         func frame(_ i: Int) -> Int64 { i < 0 ? 0 : hg[i] }
 
+        let floorHalves = 2 * max(1, minBeats)   // the shortest a cut gives way to at the end
+        /// Lays the cuts out; `caps` limits cut lengths (in half beats) for the squeeze against the end.
+        /// `ranOut`: a clip (not an empty slot) was left over when the song or the length limit ran out.
+        func layout(caps: [Int: Int]) -> (slots: [Slot], warnings: [String], ranOut: Bool) {
+        var warnings: [String] = []
         var slots: [Slot] = []
         var cur: Int64 = 0
         var curIdx = start   // index in hg at `cur`
+        var ranOut = false
         for (ci, clip) in clips.enumerated() {
             // Share the beats left over the clips left, within [minBeats, n] (automatic cuts: whole beats).
             let halvesLeft = hg.count - 1 - curIdx
             let share = Int((Double(halvesLeft / 2) / Double(clips.count - ci)).rounded())
             // A length the user set by dragging the cut's edge wins (as far as the song allows).
-            let want = halfBeatCounts[ci].map { max(1, $0) } ?? 2 * (settings.fixedCuts ? n : min(n, max(minBeats, share)))
+            var want = halfBeatCounts[ci].map { max(1, $0) } ?? 2 * (settings.fixedCuts ? n : min(n, max(minBeats, share)))
+            if let cap = caps[ci] { want = min(want, cap) }
             // Too few beats left (song or length limit): end the reel on the last full cut.
+            // Against the wall: the last cut that fits takes what's left, if that is at least the shortest cut.
+            if want > halvesLeft, !settings.fixedCuts, halvesLeft >= floorHalves { want = halvesLeft }
             if want > halvesLeft {
                 warnings.append("Not enough beats left for \(clip.name) and later clips; the reel ends at \(fmt(fd * cur)).")
+                ranOut = clips[ci...].contains { !$0.isPlaceholder }
                 break
             }
             var target = curIdx + want
             // The first cut starts at the first frame, not on a beat: make sure it lasts the minimum too.
-            while halfBeatCounts[ci] == nil, !settings.fixedCuts, target + 2 < hg.count, target - curIdx < 2 * n,
+            while halfBeatCounts[ci] == nil, caps[ci] == nil, !settings.fixedCuts, target + 2 < hg.count, target - curIdx < 2 * n,
                   (fd * (hg[target] - cur)).seconds < 0.9 * settings.minCutLength { target += 2 }
             var j = target
             func fits(_ endFrame: Int64) -> Bool { fd * (endFrame - cur) * clip.speed <= clip.duration }
@@ -163,7 +173,26 @@ public enum EditPlanner {
             cur = end
             curIdx = j
         }
+        return (slots, warnings, ranOut)
+        }
 
+        // The end of the song is a wall: when clips would fall off it, the cuts before it give way first, the
+        // last one first, a beat at a time down to the shortest cut (about `minCutLength`, at least one beat),
+        // so the clips behind them still fit. Only when every cut is down to that does a clip fall off.
+        // Fixed cuts don't give way.
+        var caps: [Int: Int] = [:]
+        var laid = layout(caps: caps)
+        while laid.ranOut, !settings.fixedCuts {
+            guard let s = laid.slots.last(where: { $0.halfBeats > floorHalves }) else { break }
+            caps[s.clipIndex] = max(floorHalves, s.halfBeats - 2)
+            laid = layout(caps: caps)
+        }
+        let slots = laid.slots
+        warnings += laid.warnings
+        if !caps.isEmpty {
+            warnings.append("Squeezed \(caps.count) cut\(caps.count == 1 ? "" : "s") at the end so the clips fit the song.")
+        }
+        let cur = slots.last?.endFrame ?? 0
         let total = cur
         var intro: Int64?
         var outro: Int64?

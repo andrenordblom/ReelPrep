@@ -19,7 +19,7 @@ public struct EditorView: View {
     @State private var playheadClip: URL?
     /// The plan as last drawn, for following the playhead without working it out again every frame.
     @State private var planCache = PlanCache()
-    @State private var edgeDrag: (url: URL, startBeat: Int)?
+    @State private var edgeDrag: (url: URL, startBeat: Int, spilled: Int)?
     @State private var windowDrop = false
     @State private var keyMonitor: Any?
     @AppStorage("libraryWidth") private var libraryWidth = 310.0
@@ -741,12 +741,17 @@ public struct EditorView: View {
                 .onChanged { g in
                     // Half-beat index the cut starts on (-2: the reel's first frame, as if a beat before the first).
                     let startBeat = edgeDrag?.startBeat ?? (s.startFrame == 0 ? -2 : (grid.lastIndex { $0 <= s.startFrame } ?? -2))
-                    if edgeDrag == nil { edgeDrag = (c.url, startBeat) }
+                    if edgeDrag == nil { edgeDrag = (c.url, startBeat, project.spilled(plan).count) }
                     let frame = Int64(((g.location.x / pps - offset) / plan.frameDuration.seconds).rounded())
                     // Nearest beat or half beat after the cut's start.
                     let candidates = grid.indices.filter { $0 > startBeat }
                     guard let j = candidates.min(by: { abs(grid[$0] - frame) < abs(grid[$1] - frame) }) else { return }
-                    let count = j - startBeat
+                    var count = j - startBeat
+                    // The end is a wall: the cut grows only as far as the cuts after it can give way, and never
+                    // pushes a clip off the end (one less beat at a time until none falls off).
+                    let before = edgeDrag?.spilled ?? 0
+                    let current = project.halfBeatCounts[c.url] ?? s.halfBeats
+                    while count > current, project.spilledCount(if: c.url, halfBeats: count) > before { count -= 1 }
                     if project.halfBeatCounts[c.url] != count { project.halfBeatCounts[c.url] = count }
                 }
                 .onEnded { _ in edgeDrag = nil })

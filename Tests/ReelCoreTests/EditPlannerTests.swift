@@ -89,6 +89,21 @@ import FCPXMLKit
         #expect(f.slots.map(\.endFrame) == [60, 120, 180])
     }
 
+    @Test func endIsAWallTheCutsBeforeItGiveWay() {
+        // 9.5 s of beats every 0.5 s (38 half beats from the first frame); cuts dragged to 8 + 6 + 4 + 4 beats = 44.
+        let clips = (0..<4).map { clip("c\($0)", seconds: 12) }
+        let counts = [0: 16, 1: 12, 2: 8, 3: 8]
+        let p = EditPlanner.plan(clips: clips, beats: beats, songDuration: 10, settings: PlanSettings(), halfBeatCounts: counts)
+        // No clip falls off: the last cut takes what's left (2 beats, the shortest), the one before gives a beat.
+        #expect(p.slots.map(\.halfBeats) == [16, 12, 6, 4])
+        #expect(p.slots.last?.endFrame == p.halfGrid.last)
+        #expect(p.warnings.contains { $0.contains("Squeezed 1 cut") })
+        // Fixed cuts don't give way: the last clip falls off.
+        var fixed = PlanSettings(); fixed.fixedCuts = true
+        let f = EditPlanner.plan(clips: clips, beats: beats, songDuration: 10, settings: fixed, halfBeatCounts: counts)
+        #expect(f.slots.count == 3)
+    }
+
     @Test func fitsAllClipsIntoTheSong() {
         // 14 clips, 15 s song at 120 BPM (30 beats from 0.5 s): every clip gets 2 beats, about 1 s.
         let clips = (0..<14).map { clip("c\($0)", seconds: 10) }

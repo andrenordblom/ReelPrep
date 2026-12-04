@@ -446,6 +446,20 @@ public final class ReelProject {
         clearUndo()
     }
 
+    /// How many clips would fall off the end with `url`'s cut `halfBeats` long (for the cut-edge drag).
+    public func spilledCount(if url: URL, halfBeats: Int) -> Int {
+        guard let song else { return 0 }
+        var counts: [Int: Int] = [:], wanted: [Int: Double] = [:]
+        let reel = reelClips
+        for (i, c) in reel.enumerated() {
+            if let n = c.url == url ? halfBeats : halfBeatCounts[c.url] { counts[i] = n }
+            if let w = inPoints[c.url] { wanted[i] = w }
+        }
+        let p = EditPlanner.plan(clips: reel, beats: beats.beats.times, songDuration: song.duration.seconds,
+                                 settings: settings, inPoints: wanted, halfBeatCounts: counts)
+        return spilled(p).count
+    }
+
     /// Clips in the reel that don't fit the song (after the last cut, shown greyed on the timeline).
     public func spilled(_ plan: ReelPlan) -> [ClipInfo] {
         let reel = reelClips
