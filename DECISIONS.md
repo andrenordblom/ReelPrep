@@ -188,3 +188,22 @@ Choices made here:
   logo: a 60 fps clip at 50 % had a local start between 29.97 frames, and the logo's offset is in that clip's
   time. Every asset-clip start is now put on the 29.97 frame at or before it (never before the file's start),
   so clip-local offsets stay on project frames. The cost is at most one frame (33 ms) earlier in the clip.
+
+## 2026-12-04 — Saving the edit; opening ReelPrep's FCPXML again
+
+- The user wanted to carry on with a reel after quitting. Nothing was saved: the edit lived in the window.
+- **Autosave**, not a document app: the whole edit (clip order with empty slots, left-out clips, in-points,
+  framing, cut lengths, reversed clips, settings, the beats as they were) as JSON, one file per shoot folder in
+  Application Support (not in the shoot folder: it is written on every change). Saved when a change settles
+  (0.6 s), only when it differs. The last reel reopens at launch; dropping the same shoot's clips onto an
+  empty window picks its edit up; Clear All makes the next drop start fresh.
+- **Open FCPXML** (`FCPXMLReader` in FCPXMLKit, `ReelImport` in ReelCore) for reels exported before there
+  was a saved edit. It reads back only what ReelPrep writes and inverts it: cut ends to the nearest half beat
+  (lengths in half beats), the in-point from the asset-clip start and timeMap (to the clip frame at or after
+  it, at or before it reversed, undoing the snap to project frames), the framing from adjust-transform and its
+  scale keyframes (inverse of `fcpTransform`), the song's start beat, the logo edges and width. A round-trip
+  test writes a reel (30, 59.94 with a timecode start, 29.97, reversed, a gap, half beats, push in and out)
+  and gets the same slots back. On the user's own export (10 cuts) the reel came back the same.
+- Limits: Final Cut edits aren't read; files with "%" in the name went to Final Cut as hard links under
+  other names and come back as empty slots; the beats are the song's (from the beat store), so cuts may
+  shift if the beats were edited and not saved.

@@ -26,6 +26,13 @@ for this Mac).
   folders. ReelPrep sorts them, fills the library and lays the clips on the timeline in capture order
   (later drops go to the end). It finds the beats and makes cached preview copies in place. The logo is
   remembered. "New Reel" starts over.
+- **Saved as you work:** every change is saved (one file per shoot folder, in
+  ~/Library/Application Support/ReelPrep/Projects). ReelPrep opens the last reel at launch, and dropping a
+  shoot's clips again brings back its edit. After Clear All, the next drop starts fresh.
+- **Open FCPXML…** (⌘O, or drop the file on the window): rebuilds the reel from an FCPXML ReelPrep wrote, the
+  cuts in order with their lengths, in-points, framing, tilt, zoom effect and direction, empty slots, the
+  song's start and the logo. The other clips in the same folder come into the library, left out. Changes made
+  in Final Cut aren't read, and clips whose names have "%" in them come back as empty slots.
 - **Library** (left): every clip; the badge is its cut. Right-click to leave a clip out, put it back, or
   remove it.
 - **Timeline** (bottom), on one time scale:

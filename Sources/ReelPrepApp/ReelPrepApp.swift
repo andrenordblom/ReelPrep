@@ -32,11 +32,19 @@ struct ReelPrepApp: App {
                     let files = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
                     if !files.isEmpty {
                         await project.drop(files.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) })
+                    } else {
+                        await project.reopenLast()   // carry on where you left off
                     }
                 }
         }
         .defaultSize(ReelPrepApp.defaultWindowSize)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Open FCPXML…") { project.chooseFCPXML() }
+                    .keyboardShortcut("o")
+            }
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 import AppKit
+import CryptoKit
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 import FCPXMLKit
 import ReelCore
 import ReelMedia
@@ -61,6 +63,13 @@ public final class ReelProject {
     @ObservationIgnored private var burst: Task<Void, Never>?
     /// Off while restoring a step and while files are loading (a drop isn't an edit to undo).
     @ObservationIgnored private var recording = true
+    /// Where the edit is saved as you work (one file per shoot folder); nil: not saved (tests).
+    @ObservationIgnored public var projectsFolder: URL? = ReelProject.defaultProjectsFolder
+    /// Off while a saved edit or an FCPXML is being opened (the half-loaded state isn't saved over it).
+    @ObservationIgnored private var opening = false
+    /// After Clear All, the next drop starts fresh instead of picking up the folder's saved edit.
+    @ObservationIgnored private var freshStart = false
+    @ObservationIgnored private var lastSaved: Data?
 
     let defaults = UserDefaults.standard
 
@@ -100,6 +109,7 @@ public final class ReelProject {
         burst?.cancel()
         burst = nil
         settled = state
+        autosave()
     }
 
     public func undo() {
@@ -158,7 +168,23 @@ public final class ReelProject {
 
     /// Adds dropped files (folders one level deep) and loads what's new.
     public func drop(_ urls: [URL]) async {
+        // A project ReelPrep wrote for Final Cut: rebuild the reel from it.
+        if let x = urls.first(where: { ["fcpxml", "fcpxmld"].contains($0.pathExtension.lowercased()) }) {
+            await openFCPXML(x)
+            return
+        }
+        let wasEmpty = clips.isEmpty && songURL == nil
         add(urls)
+        // The same shoot dropped again: carry on with its saved edit (Clear All first to start over).
+        if wasEmpty, !freshStart, let doc = savedDocument(for: exportFolder) {
+            let notes = notices
+            await open(doc)
+            add(urls)
+            notices = notes + notices
+            await refresh()
+            return
+        }
+        freshStart = false
         await refresh()
     }
 
@@ -242,6 +268,7 @@ public final class ReelProject {
         notices = []
         beats.close()
         clearUndo()
+        freshStart = true
     }
 
     /// Loads whatever was dropped and isn't loaded yet: the logo, the song and its beats, new clips
@@ -256,6 +283,7 @@ public final class ReelProject {
             if song?.url != songBefore { clearUndo() } else { settle() }
             loading = false
             loadingStatus = ""
+            autosave()
             if refreshAgain { refreshAgain = false; Task { await refresh() } }
         }
         if let l = logoURL, logo?.url != l {
@@ -315,6 +343,13 @@ public final class ReelProject {
         if selectedClip == nil {
             selectedClip = plan.slots.first.map { reelClips[$0.clipIndex].url } ?? clips.first { !$0.isPlaceholder }?.url
         }
+    }
+
+    /// Loads everything, after any load already running (opening a saved edit needs the clips read first).
+    func loadAll() async {
+        while loading { try? await Task.sleep(for: .milliseconds(50)) }
+        await refresh()
+        while loading { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     /// The same as dropping these files and waiting for them to load (scripts and launch arguments).
@@ -569,6 +604,193 @@ public final class ReelProject {
             exportMessage = "Wrote \(url.lastPathComponent) and \(done)."
         } catch {
             exportMessage = "Export failed: \(error)"
+        }
+    }
+
+    // MARK: Saving and opening
+
+    public static var defaultProjectsFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ReelPrep/Projects", isDirectory: true)
+    }
+
+    /// The edit as saved: the files and every choice on them.
+    public var document: ReelDocument {
+        var d = ReelDocument()
+        d.clips = clips.map { ReelDocument.key($0.url) }
+        d.excluded = excluded.map(ReelDocument.key).sorted()
+        d.song = songURL?.path
+        d.logo = logoURL?.path
+        d.inPoints = Dictionary(uniqueKeysWithValues: inPoints.map { (ReelDocument.key($0.key), $0.value) })
+        d.reframes = Dictionary(uniqueKeysWithValues: reframes.map { (ReelDocument.key($0.key), $0.value) })
+        d.halfBeatCounts = Dictionary(uniqueKeysWithValues: halfBeatCounts.map { (ReelDocument.key($0.key), $0.value) })
+        d.reversed = reversed.map(ReelDocument.key).sorted()
+        d.settings = settings
+        d.beats = beats.songURL != nil ? beats.beats.times : nil
+        d.selected = selectedClip.map(ReelDocument.key)
+        return d
+    }
+
+    /// The saved edit's file for a shoot folder: "<folder name> <hash of its path>.json".
+    func documentURL(for folder: URL) -> URL? {
+        guard let projectsFolder else { return nil }
+        let digest = SHA256.hash(data: Data(folder.standardizedFileURL.path.utf8)).map { String(format: "%02x", $0) }.joined()
+        let name = folder.lastPathComponent.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        return projectsFolder.appendingPathComponent("\(name) \(digest.prefix(10)).json")
+    }
+
+    func savedDocument(for folder: URL) -> ReelDocument? {
+        guard let url = documentURL(for: folder), let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(ReelDocument.self, from: data)
+    }
+
+    /// Saves the edit (after every change, once a change settles); the last one saved opens at the next launch.
+    func autosave() {
+        guard !opening, !loading, recording, song != nil, clips.contains(where: { !$0.isPlaceholder }),
+              let url = documentURL(for: exportFolder) else { return }
+        var d = document
+        d.saved = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(d), data != lastSaved else { return }
+        d.saved = Date()
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try encoder.encode(d).write(to: url, options: .atomic)
+            lastSaved = data
+            defaults.set(url.path, forKey: "lastProject")
+        } catch {
+            notices.append("Couldn't save the edit: \(error.localizedDescription)")
+        }
+    }
+
+    /// At launch: the reel worked on last, as it was left.
+    public func reopenLast() async {
+        guard clips.isEmpty, songURL == nil, let p = defaults.string(forKey: "lastProject"),
+              let data = FileManager.default.contents(atPath: p),
+              let doc = try? JSONDecoder().decode(ReelDocument.self, from: data) else { return }
+        await open(doc)
+    }
+
+    /// Opens a saved edit: loads its files, then puts back the order, empty slots and every choice.
+    public func open(_ doc: ReelDocument) async {
+        opening = true
+        defer { opening = false }
+        clear()
+        freshStart = false
+        let fm = FileManager.default
+        let files = doc.clips.map(ReelDocument.url).filter(\.isFileURL)
+        let missing = files.filter { !fm.fileExists(atPath: $0.path) }
+        clipURLs = files.filter { !missing.contains($0) }
+        if let s = doc.song, fm.fileExists(atPath: s) { songURL = URL(fileURLWithPath: s) }
+        if let l = doc.logo, fm.fileExists(atPath: l) { logoURL = URL(fileURLWithPath: l) }
+        await loadAll()
+
+        recording = false
+        var loaded = Dictionary(clips.map { ($0.url, $0) }, uniquingKeysWith: { a, _ in a })
+        var ordered: [ClipInfo] = []
+        for key in doc.clips {
+            let u = ReelDocument.url(key)
+            if u.scheme == ClipInfo.placeholderScheme { ordered.append(.placeholder(id: u)) }
+            else if let c = loaded.removeValue(forKey: u) { ordered.append(c) }
+        }
+        ordered += clips.filter { loaded[$0.url] != nil }
+        clips = ordered
+        func urls<V>(_ m: [String: V]) -> [URL: V] {
+            Dictionary(m.map { (ReelDocument.url($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
+        }
+        excluded = Set(doc.excluded.map(ReelDocument.url))
+        inPoints = urls(doc.inPoints)
+        reframes = urls(doc.reframes)
+        halfBeatCounts = urls(doc.halfBeatCounts)
+        settings = doc.settings
+        if let b = doc.beats, beats.songURL != nil { beats.restore(BeatList(b, duration: beats.beats.duration)) }
+        reversed = Set(doc.reversed.map(ReelDocument.url))
+        selectedClip = doc.selected.map(ReelDocument.url).flatMap { u in clips.contains { $0.url == u } ? u : nil } ?? selectedClip
+        recording = true
+        clearUndo()
+        lastSaved = nil
+        if !missing.isEmpty {
+            notices.append("Not found, left out: \(missing.map(\.lastPathComponent).joined(separator: ", ")).")
+        }
+        if doc.song != nil && song == nil { notices.append("The song wasn't found: drop it again.") }
+    }
+
+    /// Asks for an FCPXML ReelPrep wrote and rebuilds the reel from it.
+    public func chooseFCPXML() {
+        let panel = NSOpenPanel()
+        panel.title = "Open a ReelPrep project"
+        panel.message = "Pick an FCPXML ReelPrep wrote: the reel is laid out again from it."
+        panel.allowedContentTypes = [UTType(filenameExtension: "fcpxml"), UTType(filenameExtension: "fcpxmld")].compactMap { $0 }
+        panel.directoryURL = clipURLs.isEmpty ? nil : exportFolder
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await openFCPXML(url) }
+    }
+
+    /// Rebuilds the reel from an FCPXML ReelPrep wrote: the cuts in order with their lengths, in-points, framing
+    /// and direction, empty slots, the song's start and the logo. The other clips in the same folder come into
+    /// the library, left out. Beats are the song's (as corrected in the beat editor).
+    public func openFCPXML(_ url: URL) async {
+        let reel: FCPImportedReel
+        do { reel = try FCPXMLReader.read(url) } catch {
+            notices = ["Couldn't open \(url.lastPathComponent): \(error)."]
+            return
+        }
+        opening = true
+        defer { opening = false }
+        clear()
+        freshStart = false
+        let fm = FileManager.default
+        let used = reel.cuts.compactMap(\.url)
+        let present = used.filter { fm.fileExists(atPath: $0.path) }
+        let missing = used.filter { !fm.fileExists(atPath: $0.path) }
+        var others: [URL] = []
+        for folder in Set(present.map { $0.deletingLastPathComponent() }) {
+            let items = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            others += items.filter { MediaTypes.kind(of: $0) == .video && !present.contains($0) }
+        }
+        var seen = Set<URL>()
+        clipURLs = (present + others).filter { seen.insert($0).inserted }
+        if let s = reel.song, fm.fileExists(atPath: s.path) { songURL = s }
+        if let l = reel.logo, fm.fileExists(atPath: l.path) { logoURL = l }
+        await loadAll()
+        guard let song else {
+            notices.append("The song in \(url.lastPathComponent) wasn't found: drop it to carry on.")
+            return
+        }
+
+        recording = false
+        let loaded = Dictionary(clips.map { ($0.url, $0) }, uniquingKeysWith: { a, _ in a })
+        var cutClips: [ClipInfo] = []
+        var placed = Set<URL>()
+        for cut in reel.cuts {
+            // A missing (or repeated) clip keeps its place as an empty slot.
+            if let u = cut.url, let c = loaded[u], placed.insert(u).inserted { cutClips.append(c) } else { cutClips.append(.placeholder()) }
+        }
+        let e = ReelImport.edit(from: reel, clips: cutClips, beats: beats.beats.times, songDuration: song.duration.seconds,
+                                settings: settings, logo: logo)
+        let rest = clips.filter { !placed.contains($0.url) }
+        clips = cutClips + rest
+        excluded = Set(rest.map(\.url))
+        func byURL<V>(_ m: [Int: V]) -> [URL: V] { Dictionary(uniqueKeysWithValues: m.map { (cutClips[$0.key].url, $0.value) }) }
+        halfBeatCounts = byURL(e.halfBeatCounts)
+        inPoints = byURL(e.inPoints)
+        reframes = byURL(e.reframes)
+        settings = e.settings
+        reversed = Set(e.reversed.map { cutClips[$0].url })
+        selectedClip = cutClips.first { !$0.isPlaceholder }?.url
+        recording = true
+        clearUndo()
+        opening = false
+        lastSaved = nil
+        autosave()
+
+        let back = plan.slots.count
+        var note = "Opened \(url.lastPathComponent): \(back) cut\(back == 1 ? "" : "s")"
+        if back != reel.cuts.count { note += " (the file has \(reel.cuts.count): the beats may have changed since)" }
+        notices.append(note + ".")
+        if !missing.isEmpty {
+            notices.append("Not found, empty slots instead: \(missing.map(\.lastPathComponent).joined(separator: ", ")).")
         }
     }
 }

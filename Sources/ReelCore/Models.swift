@@ -52,8 +52,8 @@ public struct ClipInfo: Sendable {
     public var isPlaceholder: Bool { url.scheme == ClipInfo.placeholderScheme }
     public static let placeholderScheme = "reelprep-gap"
 
-    public static func placeholder() -> ClipInfo {
-        ClipInfo(url: URL(string: "\(placeholderScheme):\(UUID().uuidString)")!, name: "Empty", duration: RationalTime(3600),
+    public static func placeholder(id: URL? = nil) -> ClipInfo {
+        ClipInfo(url: id ?? URL(string: "\(placeholderScheme):\(UUID().uuidString)")!, name: "Empty", duration: RationalTime(3600),
                  frameDuration: .fd30, fps: 30, width: 1080, height: 1920)
     }
 
