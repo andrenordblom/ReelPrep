@@ -260,10 +260,13 @@ struct CutContext {
         guard let s = slot else { return false }
         return [plan.introEndFrame, plan.outroStartFrame].contains { e in e.map { s.startFrame < $0 && $0 < s.endFrame } ?? false }
     }
-    /// The reel frame a player at `seconds` (proxy time) shows.
+    /// The reel frame a player at `seconds` (proxy time) shows; the cut's first frame while the player has no time
+    /// yet (NaN before its copy is loaded: opening a reel whose logo ends inside the first cut crashed, 2026-12-04).
     func reelFrame(atPlayerSeconds seconds: Double) -> Int64 {
         guard let s = slot else { return 0 }
-        let f = s.startFrame + Int64(((seconds - playStart) / s.speed.seconds / plan.frameDuration.seconds).rounded(.down))
+        let x = ((seconds - playStart) / s.speed.seconds / plan.frameDuration.seconds).rounded(.down)
+        guard x.isFinite else { return s.startFrame }
+        let f = s.startFrame + Int64(min(max(x, -1e12), 1e12))
         return min(max(f, s.startFrame), s.endFrame - 1)
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import FCPXMLKit
-import ReelCore
+@testable import ReelCore
 @testable import ReelUI
 
 @MainActor @Suite struct TimelineEditTests {
@@ -54,6 +54,16 @@ import ReelCore
         p.resize(b.url, to: 6, from: r)           // back: the slot comes back where it was
         #expect(p.clips.map(\.url) == [a.url, b.url, gap.url, c.url])
         #expect(p.halfBeatCounts[gap.url] == 6 && start(c.url) == cAt)
+    }
+
+    @Test func playerWithoutATimeShowsTheCutsFirstFrame() {
+        let c = clip("A")
+        let slot = Slot(clipIndex: 0, startFrame: 30, endFrame: 90, halfBeats: 4, sourceIn: RationalTime(1), speed: RationalTime(1))
+        let plan = ReelPlan(frameDuration: .fd29_97, slots: [slot], beatFrames: [], songInFrames: 0, warnings: [])
+        let cut = CutContext(clip: c, slot: slot, plan: plan)
+        #expect(cut.reelFrame(atPlayerSeconds: .nan) == 30)
+        #expect(cut.reelFrame(atPlayerSeconds: .infinity) == 30)
+        #expect(cut.reelFrame(atPlayerSeconds: 1.5) == 44)
     }
 
     @Test func framingAndBeatEditsShareOneHistory() {
