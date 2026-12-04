@@ -28,8 +28,8 @@ public final class ReelProject {
     /// Where the user put each clip's window (seconds from the clip's start) and its framing.
     public var inPoints: [URL: Double] = [:] { didSet { edited() } }
     public var reframes: [URL: Reframe] = [:] { didSet { edited() } }
-    /// Cut lengths in beats the user set by dragging a cut's edge on the timeline.
-    public var beatCounts: [URL: Int] = [:] { didSet { edited() } }
+    /// Cut lengths in half beats the user set by dragging a cut's edge on the timeline (5 = 2½ beats).
+    public var halfBeatCounts: [URL: Int] = [:] { didSet { edited() } }
     public var settings: PlanSettings { didSet { saveSettings(); edited() } }
     public var selectedClip: URL?
     public private(set) var loading = false
@@ -47,7 +47,7 @@ public final class ReelProject {
     /// a slider) are one step: a step ends after 0.6 s without changes.
     struct EditState {
         var clipURLs: [URL], clips: [ClipInfo], excluded: Set<URL>, inPoints: [URL: Double], reframes: [URL: Reframe]
-        var beatCounts: [URL: Int], settings: PlanSettings, beats: BeatList
+        var halfBeatCounts: [URL: Int], settings: PlanSettings, beats: BeatList
     }
     @ObservationIgnored private var undoStack: [EditState] = []
     @ObservationIgnored private var redoStack: [EditState] = []
@@ -71,7 +71,7 @@ public final class ReelProject {
     }
 
     var state: EditState {
-        EditState(clipURLs: clipURLs, clips: clips, excluded: excluded, inPoints: inPoints, reframes: reframes, beatCounts: beatCounts,
+        EditState(clipURLs: clipURLs, clips: clips, excluded: excluded, inPoints: inPoints, reframes: reframes, halfBeatCounts: halfBeatCounts,
                   settings: settings, beats: beats.beats)
     }
 
@@ -118,7 +118,7 @@ public final class ReelProject {
         excluded = s.excluded
         inPoints = s.inPoints
         reframes = s.reframes
-        beatCounts = s.beatCounts
+        halfBeatCounts = s.halfBeatCounts
         settings = s.settings
         beats.restore(s.beats)
         recording = true
@@ -200,7 +200,7 @@ public final class ReelProject {
         excluded.remove(url)
         inPoints[url] = nil
         reframes[url] = nil
-        beatCounts[url] = nil
+        halfBeatCounts[url] = nil
         if selectedClip == url { selectedClip = nil }
     }
 
@@ -227,7 +227,7 @@ public final class ReelProject {
         excluded = []
         inPoints = [:]
         reframes = [:]
-        beatCounts = [:]
+        halfBeatCounts = [:]
         songURL = nil
         song = nil
         selectedClip = nil
@@ -321,10 +321,10 @@ public final class ReelProject {
         var counts: [Int: Int] = [:]
         for (i, c) in reel.enumerated() {
             if let w = inPoints[c.url] { wanted[i] = w }
-            if let n = beatCounts[c.url] { counts[i] = n }
+            if let n = halfBeatCounts[c.url] { counts[i] = n }
         }
         return EditPlanner.plan(clips: reel, beats: beats.beats.times, songDuration: song.duration.seconds,
-                                settings: settings, inPoints: wanted, beatCounts: counts)
+                                settings: settings, inPoints: wanted, halfBeatCounts: counts)
     }
 
     public func moveClips(from: IndexSet, to: Int) { clips.move(fromOffsets: from, toOffset: to) }
@@ -367,7 +367,7 @@ public final class ReelProject {
         list.insert(c, at: to)
         // The first empty slot after it takes up the shift.
         if let g = list[(to + 1)...].firstIndex(where: { $0.isPlaceholder && !excluded.contains($0.url) }) {
-            beatCounts[list[g].url] = nil
+            halfBeatCounts[list[g].url] = nil
             list.remove(at: g)
         }
         if list.map(\.url) != before.map(\.url) { clips = list }
@@ -397,14 +397,14 @@ public final class ReelProject {
         guard let i = clips.firstIndex(where: { $0.url == url }) else { return }
         if clips[i].isPlaceholder {
             clips.remove(at: i)
-            beatCounts[url] = nil
+            halfBeatCounts[url] = nil
             selectedClip = nil
             return
         }
         guard let s = slot(for: url, in: plan) else { return }
         let gap = ClipInfo.placeholder()
         clips.insert(gap, at: i)
-        beatCounts[gap.url] = s.beats
+        halfBeatCounts[gap.url] = s.halfBeats
         excluded.insert(url)
         selectedClip = gap.url
     }
@@ -417,8 +417,8 @@ public final class ReelProject {
               let s = slot(for: target, in: plan) else { return }
         let replaced = clips[ti]
         let gap = ClipInfo.placeholder()
-        beatCounts[gap.url] = beatCounts[target] ?? s.beats
-        beatCounts[target] = nil
+        halfBeatCounts[gap.url] = halfBeatCounts[target] ?? s.halfBeats
+        halfBeatCounts[target] = nil
         clips[ti] = gap
         clips.append(replaced)
         excluded.insert(target)
@@ -430,19 +430,19 @@ public final class ReelProject {
     public func fill(_ gap: URL, with url: URL) {
         guard url != gap, let gi = clips.firstIndex(where: { $0.url == gap }), clips[gi].isPlaceholder,
               let ci = clips.firstIndex(where: { $0.url == url }), !clips[ci].isPlaceholder else { return }
-        let length = beatCounts[gap]
+        let length = halfBeatCounts[gap]
         let clip = clips[ci]
         if !excluded.contains(url), let s = slot(for: url, in: plan) {
             let hole = ClipInfo.placeholder()
-            beatCounts[hole.url] = s.beats
+            halfBeatCounts[hole.url] = s.halfBeats
             clips[ci] = hole
         } else {
             clips.remove(at: ci)
         }
         if let at = clips.firstIndex(where: { $0.url == gap }) { clips[at] = clip }
         excluded.remove(url)
-        beatCounts[gap] = nil
-        if let length { beatCounts[url] = length }
+        halfBeatCounts[gap] = nil
+        if let length { halfBeatCounts[url] = length }
         selectedClip = url
     }
 

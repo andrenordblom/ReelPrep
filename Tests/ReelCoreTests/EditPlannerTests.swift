@@ -137,7 +137,7 @@ import FCPXMLKit
         let clips = (0..<4).map { clip("c\($0)", seconds: 10) }
         // Cut 2 dragged to 6 beats (longer than the 4-beat maximum); the rest share what's left.
         let p = EditPlanner.plan(clips: clips, beats: beats.filter { $0 <= 8 }, songDuration: 8.4, settings: PlanSettings(),
-                                 beatCounts: [1: 6])
+                                 halfBeatCounts: [1: 12])
         #expect(p.slots[1].beats == 6)
         #expect(p.slots[1].startFrame == p.slots[0].endFrame)
         #expect(p.beatGrid.count == 16)
@@ -166,5 +166,43 @@ import FCPXMLKit
         #expect(t.overlays.count == 2)
         let xml = try FCPXMLWriter.document(for: t)
         if let dtd = FCPXMLValidator.dtdURL() { try FCPXMLValidator.validate(xml, dtd: dtd) }
+    }
+
+    @Test func cutDraggedToAHalfBeat() {
+        let clips = (0..<3).map { clip("c\($0)", seconds: 10) }
+        var s = PlanSettings(); s.beatsPerCut = 2; s.fixedCuts = true
+        // Cut 1 dragged to 2½ beats: from the first frame to halfway between beats 2 (30) and 3 (45).
+        let p = EditPlanner.plan(clips: clips, beats: beats, songDuration: 30, settings: s, halfBeatCounts: [0: 5])
+        #expect(p.slots[0].endFrame == 37)
+        #expect(p.slots[0].halfBeats == 5 && p.slots[0].beatsLabel == "2½ beats")
+        // The next cuts are whole beats from there, so they end on half beats too.
+        #expect(p.slots[1].endFrame == 67 && p.slots[1].beats == 2)
+        #expect(p.halfGrid[0] == 15 && p.halfGrid[1] == 22 && p.halfGrid[2] == 30)
+    }
+
+    @Test func logoEdgesOnHalfBeats() {
+        var s = PlanSettings(); s.beatsPerCut = 4; s.fixedCuts = true
+        s.introBeats = 1.5   // halfway between beat 1 (15) and beat 2 (30)
+        s.outroBeats = 0.5   // half a beat before the end (180): halfway between 165 and 180
+        let p = EditPlanner.plan(clips: (0..<3).map { clip("c\($0)", seconds: 10) }, beats: beats, songDuration: 30, settings: s)
+        #expect(p.introEndFrame == 22)
+        #expect(p.outroStartFrame == 172)
+    }
+
+    @Test func halfBeatMarkersBetweenBeats() {
+        let clips = [clip("a", seconds: 10), clip("b", seconds: 10)]
+        var s = PlanSettings(); s.beatsPerCut = 2; s.fixedCuts = true
+        let p = EditPlanner.plan(clips: clips, beats: beats, songDuration: 30, settings: s)
+        #expect(p.halfBeatFrames == [22, 37, 52])   // between the beats at 15, 30, 45, 60 (the reel ends at 60)
+        let song = SongInfo(url: URL(fileURLWithPath: "/tmp/s.m4a"), name: "s", duration: RationalTime(30), channels: 2, sampleRate: 44100)
+        let t = ReelTimelineBuilder.timeline(plan: p, clips: clips, song: song, logo: nil, settings: s, projectName: "x")
+        #expect(t.music?.markers.map(\.name) == ["Beat 1", "Beat 1½", "Beat 2", "Beat 2½", "Beat 3", "Beat 3½", "Beat 4"])
+    }
+
+    @Test func beatsLabels() {
+        #expect(Slot.beatsLabel(halfBeats: 1) == "½ beat")
+        #expect(Slot.beatsLabel(halfBeats: 2) == "1 beat")
+        #expect(Slot.beatsLabel(halfBeats: 3) == "1½ beats")
+        #expect(Slot.beatsLabel(halfBeats: 8) == "4 beats")
     }
 }

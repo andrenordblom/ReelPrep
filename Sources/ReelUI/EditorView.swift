@@ -53,7 +53,7 @@ public struct EditorView: View {
                 if let cut, cut.clip.isPlaceholder {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Empty slot").font(.title3.weight(.semibold))
-                        Text("\(cut.slot?.beats ?? 0) beats. Drop a clip on it in the timeline, from the library or from another cut (which then leaves an empty slot), or press ⌫ to remove it.")
+                        Text("\(cut.slot.map(\.beatsLabel) ?? "0 beats"). Drop a clip on it in the timeline, from the library or from another cut (which then leaves an empty slot), or press ⌫ to remove it.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading)
@@ -580,10 +580,17 @@ public struct EditorView: View {
             .help("Click to jump here, drag to scrub")
             // Beat lines, continuing those in the waveform up to the top of the timeline.
             Canvas { ctx, size in
-                for t in project.beats.beats.times {
+                let times = project.beats.beats.times
+                for t in times {
                     let x = t * pps
                     ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: 26)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
                                with: .color(Color.accentColor.opacity(0.45)), lineWidth: 1)
+                }
+                // Half beats: fainter, dashed, halfway between beats.
+                for (a, b) in zip(times, times.dropFirst()) {
+                    let x = (a + b) / 2 * pps
+                    ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: 26)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
+                               with: .color(Color.accentColor.opacity(0.25)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
             }
             .allowsHitTesting(false)
@@ -616,15 +623,15 @@ public struct EditorView: View {
     @ViewBuilder
     func logoLayer(_ plan: ReelPlan, pps: Double, offset: Double) -> some View {
         let fd = plan.frameDuration
-        let grid = plan.beatGrid
+        let grid = plan.halfGrid
         let x = { (f: Int64) in ((fd * f).seconds + offset) * pps }
-        let endIdx = grid.firstIndex(of: plan.totalFrames)
+        let endIdx = grid.lastIndex(of: plan.totalFrames)
         if !plan.slots.isEmpty {
             if let e = plan.introEndFrame {
                 logoBar("Intro logo", width: x(e) - x(0), handleAtEnd: true) { loc in
                     let f = Int64(((loc / pps - offset) / fd.seconds).rounded())
                     if let j = grid.indices.filter({ grid[$0] <= plan.totalFrames }).min(by: { abs(grid[$0] - f) < abs(grid[$1] - f) }) {
-                        project.settings.introBeats = j + 1
+                        project.settings.introBeats = Double(j + 2) / 2   // index 0 is the first beat
                     }
                 } menu: {
                     Button("Intro Logo to the End of the First Cut") { project.settings.introBeats = nil }
@@ -638,7 +645,7 @@ public struct EditorView: View {
                 logoBar("Outro logo", width: x(plan.totalFrames) - x(o), handleAtEnd: false) { loc in
                     let f = Int64(((loc / pps - offset) / fd.seconds).rounded())
                     guard let endIdx, let j = grid.indices.filter({ $0 < endIdx }).min(by: { abs(grid[$0] - f) < abs(grid[$1] - f) }) else { return }
-                    project.settings.outroBeats = endIdx - j
+                    project.settings.outroBeats = Double(endIdx - j) / 2
                 } menu: {
                     Button("Outro Logo from the Start of the Last Cut") { project.settings.outroBeats = nil }
                     Button("No Outro Logo") { project.settings.showOutroLogo = false }
@@ -671,7 +678,7 @@ public struct EditorView: View {
                     .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
                     .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("lane"))
                         .onChanged { g in drag(g.location.x) })
-                    .help("Drag to another beat")
+                    .help("Drag to another beat or half beat")
             }
             .frame(width: max(width - 2, 8), height: 24)
             .contextMenu { menu() }
@@ -713,7 +720,7 @@ public struct EditorView: View {
 
     /// The handle on a cut's right edge: drag to a beat; the cut becomes that many beats long.
     func edgeHandle(_ plan: ReelPlan, slot s: Slot, clip c: ClipInfo, pps: Double, offset: Double) -> some View {
-        let grid = plan.beatGrid
+        let grid = plan.halfGrid
         return Rectangle()
             .fill(Color.yellow.opacity(edgeDrag?.url == c.url ? 1 : 0.75))
             .frame(width: 6)
@@ -722,21 +729,21 @@ public struct EditorView: View {
             .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
             .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("lane"))
                 .onChanged { g in
-                    // Beat index the cut starts on (-1: the reel's first frame).
-                    let startBeat = edgeDrag?.startBeat ?? (grid.lastIndex { $0 <= s.startFrame } ?? -1)
+                    // Half-beat index the cut starts on (-2: the reel's first frame, as if a beat before the first).
+                    let startBeat = edgeDrag?.startBeat ?? (s.startFrame == 0 ? -2 : (grid.lastIndex { $0 <= s.startFrame } ?? -2))
                     if edgeDrag == nil { edgeDrag = (c.url, startBeat) }
                     let frame = Int64(((g.location.x / pps - offset) / plan.frameDuration.seconds).rounded())
-                    // Nearest beat after the cut's start.
+                    // Nearest beat or half beat after the cut's start.
                     let candidates = grid.indices.filter { $0 > startBeat }
                     guard let j = candidates.min(by: { abs(grid[$0] - frame) < abs(grid[$1] - frame) }) else { return }
                     let count = j - startBeat
-                    if project.beatCounts[c.url] != count { project.beatCounts[c.url] = count }
+                    if project.halfBeatCounts[c.url] != count { project.halfBeatCounts[c.url] = count }
                 }
                 .onEnded { _ in edgeDrag = nil })
-            .help("Drag to snap this cut's end to another beat")
+            .help("Drag to snap this cut's end to another beat or half beat")
             .contextMenu {
-                Button("Automatic Length") { project.beatCounts[c.url] = nil }
-                    .disabled(project.beatCounts[c.url] == nil)
+                Button("Automatic Length") { project.halfBeatCounts[c.url] = nil }
+                    .disabled(project.halfBeatCounts[c.url] == nil)
             }
     }
 
@@ -753,7 +760,7 @@ public struct EditorView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(n + 1)").font(.caption2.bold())
                     Text("Empty").font(.system(size: 9))
-                    Text("\(s.beats) beat\(s.beats == 1 ? "" : "s")").font(.system(size: 8)).opacity(0.8)
+                    Text(s.beatsLabel).font(.system(size: 8)).opacity(0.8)
                 }
                 .foregroundStyle(.secondary).padding(4)
             }
@@ -779,7 +786,7 @@ public struct EditorView: View {
         // The logo is on screen during some of this cut.
         let logo = (plan.introEndFrame.map { s.startFrame < $0 } ?? false) || (plan.outroStartFrame.map { s.endFrame > $0 } ?? false)
         let key = c.url.path
-        let fixed = project.beatCounts[c.url] != nil
+        let fixed = project.halfBeatCounts[c.url] != nil
         return Thumb(image: thumbs.image(project.proxies[c.url], at: mid))
             .frame(width: w, height: H)
             .overlay(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom))
@@ -791,7 +798,7 @@ public struct EditorView: View {
                         if fixed { Image(systemName: "pin.fill").font(.system(size: 8)).help("Length set by hand (right-click the edge for automatic)") }
                     }
                     Text(c.name).font(.system(size: 9)).lineLimit(1)
-                    Text("\(s.beats) beat\(s.beats == 1 ? "" : "s")").font(.system(size: 8)).opacity(0.8)
+                    Text(s.beatsLabel).font(.system(size: 8)).opacity(0.8)
                 }
                 .foregroundStyle(.white).padding(4)
             }
@@ -822,7 +829,7 @@ public struct EditorView: View {
                 if t { dropTarget = key } else if dropTarget == key { dropTarget = nil }
             }
             .contextMenu {
-                Button("Automatic Length") { project.beatCounts[c.url] = nil }.disabled(!fixed)
+                Button("Automatic Length") { project.halfBeatCounts[c.url] = nil }.disabled(!fixed)
                 Button("Remove, Leaving an Empty Slot") { project.removeFromReel(c.url) }
                 Button("Leave Out of the Reel") { project.setLeftOut(c.url, true) }
             }

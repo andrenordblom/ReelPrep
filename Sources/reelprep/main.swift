@@ -26,8 +26,8 @@ Options:
   --fixed                Every cut exactly N beats instead (clips that don't fit are left out).
   --song-start-beat K    Start the song at detected beat K (0 = first beat). Default: the song's first frame.
   --max-length S         Longest reel in seconds.
-  --intro-beats K        Intro logo cuts out after K beats (default: end of the first cut).
-  --outro-beats K        Outro logo cuts in K beats before the end (default: start of the last cut).
+  --intro-beats K        Intro logo cuts out after K beats, whole or half (2.5) (default: end of the first cut).
+  --outro-beats K        Outro logo cuts in K beats (whole or half) before the end (default: start of the last cut).
   --beats <file>         Use these beat times (seconds, one per line) instead of detecting.
   --library <x.fcpbundle>
                          Final Cut library to import into (remembered). Default: the one used most recently.
@@ -104,8 +104,12 @@ func parse(_ args: [String]) throws -> Options {
             let v = try value(a)
             guard let s = Double(v), s > 0 else { throw Failure(description: "--max-length needs seconds, got \(v).") }
             o.settings.maxLength = s
-        case "--intro-beats": o.settings.introBeats = try int(a)
-        case "--outro-beats": o.settings.outroBeats = try int(a)
+        case "--intro-beats", "--outro-beats":
+            let v = try value(a)
+            guard let b = Double(v), b > 0, (b * 2).rounded() == b * 2 else {
+                throw Failure(description: "\(a) needs whole or half beats (2, 2.5), got \(v).")
+            }
+            if a == "--intro-beats" { o.settings.introBeats = b } else { o.settings.outroBeats = b }
         case "--beats": o.beatsFile = try value(a)
         case "--write-beats": o.writeBeats = try value(a)
         case "--no-stabilize": o.settings.stabilize = false
@@ -243,13 +247,13 @@ func fmt(_ s: Double) -> String { String(format: "%.2f s", s) }
           : "\nCuts (fitted to the song, at most \(o.settings.beatsPerCut) beats, 29.97 fps timeline):")
     for (i, s) in plan.slots.enumerated() {
         let c = clips[s.clipIndex]
-        print(String(format: "  %2d  %7.2f–%-7.2f %d beats  %@  from %.2f s%@", i + 1,
-                     (fd * s.startFrame).seconds, (fd * s.endFrame).seconds, s.beats, c.name,
+        print(String(format: "  %2d  %7.2f–%-7.2f %@  %@  from %.2f s%@", i + 1,
+                     (fd * s.startFrame).seconds, (fd * s.endFrame).seconds, s.beatsLabel, c.name,
                      (s.sourceIn - c.start).seconds, s.speed == RationalTime(1) ? "" : " at 50 %"))
     }
     if let e = plan.introEndFrame { print("  Intro logo: 0.00–\(fmt((fd * e).seconds))") }
     if let s = plan.outroStartFrame { print("  Outro logo: \(fmt((fd * s).seconds))–end") }
-    print("  Reel length: \(fmt(plan.duration.seconds)), \(plan.beatFrames.count) beat markers")
+    print("  Reel length: \(fmt(plan.duration.seconds)), \(plan.beatFrames.count) beat markers and \(plan.halfBeatFrames.count) half-beat markers")
     for w in plan.warnings { print("  ! \(w)") }
 
     // FCPXML. Files with "%" in their names go to Final Cut as clean-named hard links (it freezes on "%").

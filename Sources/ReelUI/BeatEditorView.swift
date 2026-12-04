@@ -290,6 +290,13 @@ public struct BeatEditorView: View {
             ctx.fill(path, with: .color(.secondary.opacity(0.55)))
         }
 
+        // Half beats: fainter and dashed, halfway between beats (cuts and logos can snap to them).
+        for (a, b) in zip(model.beats.times, model.beats.times.dropFirst()) {
+            let x = (a + b) / 2 * pps
+            ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: ruler)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
+                       with: .color(Color.accentColor.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        }
+
         // Beats.
         for (i, t) in model.beats.times.enumerated() {
             let x = t * pps

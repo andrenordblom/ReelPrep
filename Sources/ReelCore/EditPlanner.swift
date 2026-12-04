@@ -12,10 +12,10 @@ public struct PlanSettings: Sendable, Codable, Equatable {
     public var songStartBeat: Int?
     /// Longest reel in seconds; nil = as long as the clips and the song allow.
     public var maxLength: Double?
-    /// Intro logo cuts out after this many beats; nil = at the end of the first cut.
-    public var introBeats: Int?
-    /// Outro logo cuts in this many beats before the end; nil = at the start of the last cut.
-    public var outroBeats: Int?
+    /// Intro logo cuts out after this many beats (whole or half: 2.5); nil = at the end of the first cut.
+    public var introBeats: Double?
+    /// Outro logo cuts in this many beats (whole or half) before the end; nil = at the start of the last cut.
+    public var outroBeats: Double?
     /// Show the logo at the start / at the end.
     public var showIntroLogo = true
     public var showOutroLogo = true
@@ -32,10 +32,21 @@ public struct Slot: Sendable, Equatable {
     public var clipIndex: Int
     public var startFrame: Int64
     public var endFrame: Int64
-    public var beats: Int
+    /// Length in half beats (a cut dragged to a half beat is an odd number).
+    public var halfBeats: Int
     /// In-point in the file's own time.
     public var sourceIn: RationalTime
     public var speed: RationalTime
+    /// Length in beats: 2, 2.5 …
+    public var beats: Double { Double(halfBeats) / 2 }
+    /// "2 beats", "2½ beats", "1 beat", "½ beat".
+    public var beatsLabel: String { Slot.beatsLabel(halfBeats: halfBeats) }
+
+    public static func beatsLabel(halfBeats h: Int) -> String {
+        let whole = h / 2, half = h % 2 == 1
+        let number = half ? (whole == 0 ? "½" : "\(whole)½") : "\(whole)"
+        return number + (h == 2 ? " beat" : (h == 1 ? " beat" : " beats"))
+    }
 }
 
 public struct ReelPlan: Sendable {
@@ -43,8 +54,13 @@ public struct ReelPlan: Sendable {
     public var slots: [Slot]
     /// Timeline frames of the beats within the reel (for markers).
     public var beatFrames: [Int64]
-    /// Timeline frames of every usable beat in the song (also past the reel's end), for snapping.
+    /// Timeline frames of every usable beat in the song (also past the reel's end).
     public var beatGrid: [Int64] = []
+    /// The beats and the half beats between them (also past the reel's end), for snapping: beats at even
+    /// indices, half beats at odd ones. The reel's first frame counts as index -2 (a beat before the first).
+    public var halfGrid: [Int64] = []
+    /// Timeline frames of the half beats within the reel (for markers).
+    public var halfBeatFrames: [Int64] = []
     /// Where in the song the reel starts, in frames of song time.
     public var songInFrames: Int64
     public var introEndFrame: Int64?
@@ -59,11 +75,12 @@ public struct ReelPlan: Sendable {
 /// cut gets the beats left in the song shared over the clips left (between about `minCutLength` seconds
 /// and `beatsPerCut` beats), so as many clips as possible fit; with `fixedCuts` every cut is N beats.
 /// A cut is shortened to fewer whole beats when its clip is too short, skipped when it can't fill one.
+/// Lengths are counted in half beats: automatic cuts are whole beats, a cut the user dragged may end on a half beat.
 public enum EditPlanner {
     /// `inPoints`: where the user wants a clip's window to start, in seconds from the clip's start
     /// (by clip index); clamped so the window fits. Clips without one are centred.
     public static func plan(clips: [ClipInfo], beats: [Double], songDuration: Double, settings: PlanSettings,
-                            inPoints: [Int: Double] = [:], beatCounts: [Int: Int] = [:],
+                            inPoints: [Int: Double] = [:], halfBeatCounts: [Int: Int] = [:],
                             frameDuration: RationalTime = .fd29_97) -> ReelPlan {
         var warnings: [String] = []
         let fd = frameDuration
@@ -95,43 +112,54 @@ public enum EditPlanner {
             minBeats = min(n, max(1, Int((0.9 * settings.minCutLength / beatSeconds).rounded(.up))))
         }
 
+        // The half-beat grid: each beat, then the point halfway to the next one.
+        var hg: [Int64] = []
+        for (i, b) in tb.enumerated() {
+            hg.append(b)
+            if i + 1 < tb.count, tb[i + 1] - b >= 2 { hg.append((b + tb[i + 1]) / 2) }
+            else if i + 1 < tb.count { hg.append(b) }   // beats a frame apart: keep the even/odd pattern
+        }
+        let start = -2   // the reel's first frame: as if a beat before the first one
+        func frame(_ i: Int) -> Int64 { i < 0 ? 0 : hg[i] }
+
         var slots: [Slot] = []
         var cur: Int64 = 0
-        var curBeat = -1   // index in tb of the beat at `cur`; -1 is the first frame
+        var curIdx = start   // index in hg at `cur`
         for (ci, clip) in clips.enumerated() {
-            // Share the beats left over the clips left, within [minBeats, n].
-            let beatsLeft = tb.count - 1 - curBeat
-            let share = Int((Double(beatsLeft) / Double(clips.count - ci)).rounded())
+            // Share the beats left over the clips left, within [minBeats, n] (automatic cuts: whole beats).
+            let halvesLeft = hg.count - 1 - curIdx
+            let share = Int((Double(halvesLeft / 2) / Double(clips.count - ci)).rounded())
             // A length the user set by dragging the cut's edge wins (as far as the song allows).
-            let want = beatCounts[ci].map { max(1, $0) } ?? (settings.fixedCuts ? n : min(n, max(minBeats, share)))
+            let want = halfBeatCounts[ci].map { max(1, $0) } ?? 2 * (settings.fixedCuts ? n : min(n, max(minBeats, share)))
             // Too few beats left (song or length limit): end the reel on the last full cut.
-            if want > beatsLeft {
+            if want > halvesLeft {
                 warnings.append("Not enough beats left for \(clip.name) and later clips; the reel ends at \(fmt(fd * cur)).")
                 break
             }
-            var target = curBeat + want
+            var target = curIdx + want
             // The first cut starts at the first frame, not on a beat: make sure it lasts the minimum too.
-            while beatCounts[ci] == nil, !settings.fixedCuts, target < tb.count - 1, target - curBeat < n,
-                  (fd * (tb[target] - cur)).seconds < 0.9 * settings.minCutLength { target += 1 }
+            while halfBeatCounts[ci] == nil, !settings.fixedCuts, target + 2 < hg.count, target - curIdx < 2 * n,
+                  (fd * (hg[target] - cur)).seconds < 0.9 * settings.minCutLength { target += 2 }
             var j = target
             func fits(_ endFrame: Int64) -> Bool { fd * (endFrame - cur) * clip.speed <= clip.duration }
-            while j > curBeat && !fits(tb[j]) { j -= 1 }
-            if j == curBeat {
+            // Too long for the clip: a whole beat shorter at a time (keeping a half-beat end on the half beat).
+            while j > curIdx && !fits(frame(j)) { j -= 2 }
+            if j <= curIdx || frame(j) <= cur {
                 warnings.append("Skipped \(clip.name): \(fmt(clip.duration)) is too short for even one beat"
                                 + (clip.speed != RationalTime(1) ? " at 50 % speed." : "."))
                 continue
             }
             if j < target {
-                warnings.append("Shortened \(clip.name)'s cut to \(j - curBeat) beat(s): the clip is \(fmt(clip.duration))"
+                warnings.append("Shortened \(clip.name)'s cut to \(Slot.beatsLabel(halfBeats: j - curIdx)): the clip is \(fmt(clip.duration))"
                                 + (clip.speed != RationalTime(1) ? " (at 50 % speed it fills half as much)." : "."))
             }
-            let end = tb[j]
+            let end = hg[j]
             let needed = fd * (end - cur) * clip.speed
             let sourceIn = windowStart(clip: clip, needed: needed, wanted: inPoints[ci])
-            slots.append(Slot(clipIndex: ci, startFrame: cur, endFrame: end, beats: j - curBeat,
+            slots.append(Slot(clipIndex: ci, startFrame: cur, endFrame: end, halfBeats: j - curIdx,
                               sourceIn: sourceIn, speed: clip.speed))
             cur = end
-            curBeat = j
+            curIdx = j
         }
 
         let total = cur
@@ -139,14 +167,16 @@ public enum EditPlanner {
         var outro: Int64?
         if settings.showIntroLogo, let first = slots.first {
             if let ib = settings.introBeats, ib > 0 {
-                intro = tb.indices.contains(ib - 1) ? min(tb[ib - 1], total) : first.endFrame
+                let idx = start + Int((ib * 2).rounded())
+                intro = hg.indices.contains(idx) ? min(hg[idx], total) : first.endFrame
             } else {
                 intro = first.endFrame
             }
         }
         if settings.showOutroLogo, slots.count >= 2 || !settings.showIntroLogo, let last = slots.last {
-            if let ob = settings.outroBeats, ob > 0, let endIdx = tb.firstIndex(of: total), endIdx - ob >= -1 {
-                outro = endIdx - ob >= 0 ? tb[endIdx - ob] : 0
+            if let ob = settings.outroBeats, ob > 0, let endIdx = hg.lastIndex(of: total), endIdx - Int((ob * 2).rounded()) >= start {
+                let idx = endIdx - Int((ob * 2).rounded())
+                outro = frame(idx)
             } else {
                 outro = last.startFrame
             }
@@ -160,6 +190,8 @@ public enum EditPlanner {
         var plan = ReelPlan(frameDuration: fd, slots: slots, beatFrames: tb.filter { $0 <= total }, songInFrames: songIn,
                             introEndFrame: intro, outroStartFrame: outro, warnings: warnings)
         plan.beatGrid = tb
+        plan.halfGrid = hg
+        plan.halfBeatFrames = hg.indices.filter { $0 % 2 == 1 && hg[$0] < total && hg[$0] != hg[$0 - 1] }.map { hg[$0] }
         return plan
     }
 
@@ -204,7 +236,13 @@ public enum ReelTimelineBuilder {
         let songIndex = assets.count
         assets.append(FCPAsset(name: song.name, url: song.url, duration: song.duration,
                                kind: .audio(channels: song.channels, rate: song.sampleRate)))
-        let markers = plan.beatFrames.enumerated().map { FCPMarker(time: fd * $0.element, name: "Beat \($0.offset + 1)") }
+        var markers = plan.beatFrames.enumerated().map { FCPMarker(time: fd * $0.element, name: "Beat \($0.offset + 1)") }
+        // Half beats: "Beat 3½" halfway between beats 3 and 4.
+        for h in plan.halfBeatFrames {
+            let before = plan.beatFrames.lastIndex { $0 < h } ?? -1
+            markers.append(FCPMarker(time: fd * h, name: before >= 0 ? "Beat \(before + 1)½" : "½"))
+        }
+        markers.sort { $0.time < $1.time }
         let music = FCPMusic(assetIndex: songIndex, name: song.name, sourceIn: fd * plan.songInFrames,
                              duration: plan.duration, markers: markers)
 
