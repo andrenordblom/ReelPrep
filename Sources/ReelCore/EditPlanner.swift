@@ -37,6 +37,8 @@ public struct Slot: Sendable, Equatable {
     /// In-point in the file's own time.
     public var sourceIn: RationalTime
     public var speed: RationalTime
+    /// Played backwards: the same part of the clip, last frame first.
+    public var reversed = false
     /// Length in beats: 2, 2.5 …
     public var beats: Double { Double(halfBeats) / 2 }
     /// "2 beats", "2½ beats", "1 beat", "½ beat".
@@ -80,7 +82,7 @@ public enum EditPlanner {
     /// `inPoints`: where the user wants a clip's window to start, in seconds from the clip's start
     /// (by clip index); clamped so the window fits. Clips without one are centred.
     public static func plan(clips: [ClipInfo], beats: [Double], songDuration: Double, settings: PlanSettings,
-                            inPoints: [Int: Double] = [:], halfBeatCounts: [Int: Int] = [:],
+                            inPoints: [Int: Double] = [:], halfBeatCounts: [Int: Int] = [:], reversed: Set<Int> = [],
                             frameDuration: RationalTime = .fd29_97) -> ReelPlan {
         var warnings: [String] = []
         let fd = frameDuration
@@ -157,7 +159,7 @@ public enum EditPlanner {
             let needed = fd * (end - cur) * clip.speed
             let sourceIn = windowStart(clip: clip, needed: needed, wanted: inPoints[ci])
             slots.append(Slot(clipIndex: ci, startFrame: cur, endFrame: end, halfBeats: j - curIdx,
-                              sourceIn: sourceIn, speed: clip.speed))
+                              sourceIn: sourceIn, speed: clip.speed, reversed: reversed.contains(ci)))
             cur = end
             curIdx = j
         }
@@ -230,7 +232,8 @@ public enum ReelTimelineBuilder {
             clips[s.clipIndex].isPlaceholder ? FCPSpineClip.gap(duration: fd * (s.endFrame - s.startFrame)) :
             FCPSpineClip(assetIndex: assetOfClip[s.clipIndex]!, name: clips[s.clipIndex].name,
                          duration: fd * (s.endFrame - s.startFrame), sourceIn: s.sourceIn, speed: s.speed,
-                         transform: transforms[s.clipIndex] ?? .identity, stabilize: settings.stabilize, volumeDB: -96)  // clip sound always muted (the user, 2026-11-10)
+                         transform: transforms[s.clipIndex] ?? .identity, stabilize: settings.stabilize, volumeDB: -96,  // clip sound always muted (the user, 2026-11-10)
+                         reversed: s.reversed)
         }
 
         let songIndex = assets.count

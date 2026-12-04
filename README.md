@@ -29,15 +29,18 @@ for this Mac).
 - **Library** (left): every clip; the badge is its cut. Right-click to leave a clip out, put it back, or
   remove it.
 - **Timeline** (bottom), on one time scale:
-  - **Logo layer:** the intro and outro logos. Drag their yellow edges to another beat; right-click to
-    switch either off.
-  - **Video track:** the cuts on the beats. Drag a cut's yellow right edge to snap it to another beat.
+  - **Logo layer:** the intro and outro logos. Drag their yellow edges to another beat or half beat;
+    right-click to switch either off.
+  - **Video track:** the cuts on the beats. Drag a cut's yellow right edge to snap it to another beat or
+    half beat (the fainter dashed marks). A ◀◀ badge marks a reversed cut.
     Drag cuts to reorder, and drop library clips onto the track. ⌫ takes the selected cut out and leaves
     an empty slot; drop a clip into it (a cut dragged in from the timeline leaves an empty slot behind).
   - **Song:** half waveform with the beats.
   - **Controls:** drag the ruler or the red playhead to scrub, pinch to zoom, space to play the reel.
     ⌘Z undoes beat edits.
-- **Selected cut** (middle): the clip's filmstrip with the yellow window to slide.
+- **Selected cut** (middle): the clip's filmstrip with the yellow window to slide. **Reverse** plays the
+  cut backwards (the window's part of the clip, last frame first); the first time, a backwards preview copy
+  is made, which takes a few seconds.
 - **Preview** (right, 9:16): drag to pan, pinch to zoom, with the logo where it shows. Zoom and Tilt sliders sit under the clip in the centre. Tilt straightens
   a clip that is a degree or two off (slider, arrows in 0.1° steps, or rotate with two fingers; ±10°), with a
   level grid while tilting. The crop follows: the clip is scaled just enough that no corner shows.
@@ -107,7 +110,10 @@ warnings, and validates the FCPXML against the DTD inside Final Cut Pro before w
   play at 100 % and Final Cut conforms 24/25 fps.
 - Clips fill the frame (conform "fill"); position and scale come from the reframing (centred for now).
 - Automatic stabilization on every clip. Clip sound muted (−96 dB).
-- The song on its own lane from the first frame, trimmed to the reel, with a marker on every beat.
+- Reversed cuts as a `timeMap` running backwards over the same part of the clip.
+- Clip starts on the project's frames (29.97), so Final Cut doesn't warn about edit frame boundaries.
+- The song on its own lane from the first frame, trimmed to the reel, with a marker on every beat and
+  a "Beat N½" marker on every half beat.
 - The logo at 66 % of the frame width, centred: on screen from the first frame to the end of the
   first cut, and again from the start of the last cut to the end.
 

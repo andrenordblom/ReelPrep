@@ -172,3 +172,19 @@ Choices made here:
   "Adobe Premiere Pro 2025/…") is opened with the file. Resolve doesn't import a file it's opened with, so it is
   started and the file shown in the Finder. An editor that isn't installed: the file is shown in the Finder.
   The CLI has `--editor finalcut|premiere|resolve`.
+
+## 2026-12-04 — Half beats, reversed cuts, clip starts on project frames
+
+- **Half beats** (the user: marks, and cuts snap to them). The planner works on a half-beat grid (beats and
+  their midpoints); automatic cuts still step whole beats, but a dragged cut edge and the logo's intro and
+  outro edges land on any half beat ("1½ beats"). The timeline and the beat editor draw half beats as fainter
+  dashed lines; FCPXML and FCP7 XML get a "Beat N½" marker on each. CLI: `--intro-beats 1.5`.
+- **Reverse** (switch in the clip editor, `--reverse N` in the CLI). The cut uses the same part of the clip,
+  played last frame first. AVFoundation can't play a track backwards in a composition, so `Reverser` writes
+  the frames backwards to a new file (read in 0.5 s chunks from the end, upright, Rec. 709, H.264): once per
+  clip for the preview (the whole preview copy, kept next to it), and per cut for the rendered .mp4 (scratch).
+  Final Cut gets a `timeMap` running backwards; Premiere and Resolve the Time Remap's reverse flag.
+- **Edit frame boundaries.** Final Cut warned "The item is not on an edit frame boundary" on a connected
+  logo: a 60 fps clip at 50 % had a local start between 29.97 frames, and the logo's offset is in that clip's
+  time. Every asset-clip start is now put on the 29.97 frame at or before it (never before the file's start),
+  so clip-local offsets stay on project frames. The cost is at most one frame (33 ms) earlier in the clip.

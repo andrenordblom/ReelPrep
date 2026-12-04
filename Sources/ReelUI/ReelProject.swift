@@ -30,6 +30,11 @@ public final class ReelProject {
     public var reframes: [URL: Reframe] = [:] { didSet { edited() } }
     /// Cut lengths in half beats the user set by dragging a cut's edge on the timeline (5 = 2½ beats).
     public var halfBeatCounts: [URL: Int] = [:] { didSet { edited() } }
+    /// Clips played backwards (their window, last frame first).
+    public var reversed: Set<URL> = [] { didSet { edited(); makeReversedProxies() } }
+    /// The preview copies played backwards, for the reversed clips (made when a clip is first reversed).
+    public private(set) var reversedProxies: [URL: URL] = [:]
+    @ObservationIgnored private var reversing: Set<URL> = []
     public var settings: PlanSettings { didSet { saveSettings(); edited() } }
     public var selectedClip: URL?
     public private(set) var loading = false
@@ -47,7 +52,7 @@ public final class ReelProject {
     /// a slider) are one step: a step ends after 0.6 s without changes.
     struct EditState {
         var clipURLs: [URL], clips: [ClipInfo], excluded: Set<URL>, inPoints: [URL: Double], reframes: [URL: Reframe]
-        var halfBeatCounts: [URL: Int], settings: PlanSettings, beats: BeatList
+        var halfBeatCounts: [URL: Int], reversed: Set<URL>, settings: PlanSettings, beats: BeatList
     }
     @ObservationIgnored private var undoStack: [EditState] = []
     @ObservationIgnored private var redoStack: [EditState] = []
@@ -72,7 +77,7 @@ public final class ReelProject {
 
     var state: EditState {
         EditState(clipURLs: clipURLs, clips: clips, excluded: excluded, inPoints: inPoints, reframes: reframes, halfBeatCounts: halfBeatCounts,
-                  settings: settings, beats: beats.beats)
+                  reversed: reversed, settings: settings, beats: beats.beats)
     }
 
     /// Called on every edit: the first change of a step saves the state before it.
@@ -119,6 +124,7 @@ public final class ReelProject {
         inPoints = s.inPoints
         reframes = s.reframes
         halfBeatCounts = s.halfBeatCounts
+        reversed = s.reversed
         settings = s.settings
         beats.restore(s.beats)
         recording = true
@@ -201,6 +207,7 @@ public final class ReelProject {
         inPoints[url] = nil
         reframes[url] = nil
         halfBeatCounts[url] = nil
+        reversed.remove(url)
         if selectedClip == url { selectedClip = nil }
     }
 
@@ -228,6 +235,7 @@ public final class ReelProject {
         inPoints = [:]
         reframes = [:]
         halfBeatCounts = [:]
+        reversed = []
         songURL = nil
         song = nil
         selectedClip = nil
@@ -319,12 +327,31 @@ public final class ReelProject {
         var wanted: [Int: Double] = [:]
         let reel = reelClips
         var counts: [Int: Int] = [:]
+        var backwards: Set<Int> = []
         for (i, c) in reel.enumerated() {
             if let w = inPoints[c.url] { wanted[i] = w }
             if let n = halfBeatCounts[c.url] { counts[i] = n }
+            if reversed.contains(c.url) { backwards.insert(i) }
         }
         return EditPlanner.plan(clips: reel, beats: beats.beats.times, songDuration: song.duration.seconds,
-                                settings: settings, inPoints: wanted, halfBeatCounts: counts)
+                                settings: settings, inPoints: wanted, halfBeatCounts: counts, reversed: backwards)
+    }
+
+    /// Whether the preview plays `url` from its backwards copy (reversed, and the copy is made).
+    public func previewBackwards(_ url: URL) -> Bool { reversed.contains(url) && reversedProxies[url] != nil }
+
+    /// The preview copy a clip plays from: the backwards one for a reversed clip once it's made.
+    public func previewProxy(_ url: URL) -> URL? { previewBackwards(url) ? reversedProxies[url] : proxies[url] }
+
+    /// Makes the backwards preview copies the reversed clips don't have yet (in the background).
+    func makeReversedProxies() {
+        for url in reversed where url.isFileURL && reversedProxies[url] == nil && !reversing.contains(url) {
+            reversing.insert(url)
+            Task { @MainActor in
+                if let r = try? await Proxies.makeReversed(for: url) { reversedProxies[url] = r }
+                reversing.remove(url)
+            }
+        }
     }
 
     public func moveClips(from: IndexSet, to: Int) { clips.move(fromOffsets: from, toOffset: to) }

@@ -43,6 +43,7 @@ Options:
                          With --out as well, the project file is written too.
   --tilt D               Tilt every cut D degrees (counter-clockwise), cropped to fill.
   --zoom-effect P        A slow zoom over every cut: P percent in (or out, when negative).
+  --reverse N[,M…]       Play these clips backwards (numbers in clip order, from 1).
   -h, --help
 
 Clip sound is always muted. 50/59.94/60 fps clips play at 50 % (slow motion) on the 29.97 fps timeline.
@@ -62,6 +63,7 @@ struct Options {
     var editor = Editor.finalCut
     var render: String?
     var tilt = 0.0, push = 0.0
+    var reverse: Set<Int> = []
     var detect = false
     var library: String?
     var noMusic = false, noLogo = false, noRetime = false
@@ -129,6 +131,11 @@ func parse(_ args: [String]) throws -> Options {
             guard let e = Editor(argument: v) else { throw Failure(description: "--editor is finalcut, premiere or resolve, got \(v).") }
             o.editor = e
         case "--render": o.render = try value(a)
+        case "--reverse":
+            let v = try value(a)
+            let nums = v.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            guard !nums.isEmpty, nums.allSatisfy({ $0 >= 1 }) else { throw Failure(description: "--reverse needs clip numbers (1,3), got \(v).") }
+            o.reverse = Set(nums.map { $0 - 1 })
         case "--tilt", "--zoom-effect":
             let v = try value(a)
             guard let d = Double(v) else { throw Failure(description: "\(a) needs a number, got \(v).") }
@@ -237,7 +244,7 @@ func fmt(_ s: Double) -> String { String(format: "%.2f s", s) }
     guard beats.count >= 2 else { throw Failure(description: "Too few beats found in the song; pass them with --beats.") }
 
     // Plan.
-    let plan = EditPlanner.plan(clips: clips, beats: beats, songDuration: song.duration.seconds, settings: o.settings)
+    let plan = EditPlanner.plan(clips: clips, beats: beats, songDuration: song.duration.seconds, settings: o.settings, reversed: o.reverse)
     guard !plan.slots.isEmpty else {
         plan.warnings.forEach { print("  ! \($0)") }
         throw Failure(description: "No clip could be placed on the beats.")

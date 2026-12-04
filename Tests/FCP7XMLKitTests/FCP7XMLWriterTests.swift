@@ -123,4 +123,12 @@ import FCPXMLKit
         #expect(FCP7XMLWriter.roundedFrames(RationalTime(10), .fd29_97) == 300)
         #expect(FCP7XMLWriter.roundedFrames(.fd29_97 * 7, .fd29_97) == 7)
     }
+
+    @Test func reversedCutPlaysItsRangeBackwards() throws {
+        var t = Self.sample()
+        t.clips[1].reversed = true   // the iPhone clip at 100 %: gets a Time Remap only to reverse it
+        let xml = Self.compact(try FCP7XMLWriter.document(for: t))
+        #expect(xml.contains("<start>60</start><end>105</end><in>30</in><out>75</out>"))
+        #expect(xml.contains("<value>100</value></parameter><parameter authoringApp=\"PremierePro\"><parameterid>reverse</parameterid><name>reverse</name><value>TRUE</value>"))
+    }
 }

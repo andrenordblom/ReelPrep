@@ -199,3 +199,41 @@ enum TestMedia {
         #expect(thumbs.count == 6)
     }
 }
+
+@Suite struct ReverserTests {
+    /// Grey level of the frame at `seconds` (the test clips' frame i is grey i × 3).
+    static func grey(_ url: URL, at seconds: Double) async throws -> Int {
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        gen.requestedTimeToleranceBefore = .zero
+        gen.requestedTimeToleranceAfter = .zero
+        let (img, _) = try await gen.image(at: CMTime(seconds: seconds, preferredTimescale: 600))
+        let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return Int(ctx.data!.load(as: UInt8.self))
+    }
+
+    @Test func writesTheRangeBackwards() async throws {
+        let dir = try TestMedia.folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let clip = dir.appendingPathComponent("IMG_0010.mov")
+        try await TestMedia.writeClip(to: clip, width: 640, height: 360, fps: 30, seconds: 1, created: "2026-12-04T10:00:00+0100")
+        let out = dir.appendingPathComponent("rev.mov")
+        // Frames 15…29 (0.5–1 s), last first: grey 87 down to 45.
+        try await Reverser.reverse(clip, range: CMTimeRange(start: CMTime(value: 15, timescale: 30), end: CMTime(value: 30, timescale: 30)),
+                                   maxSide: 320, bitRate: 2_000_000, to: out)
+        let track = try #require(try await AVURLAsset(url: out).loadTracks(withMediaType: .video).first)
+        let (size, range) = try await track.load(.naturalSize, .timeRange)
+        #expect(size == CGSize(width: 320, height: 180))
+        #expect(abs(range.duration.seconds - 0.5) < 0.02)
+        // Compared with the original's frames 29 and 15 read the same way (the colour conversion shifts the greys).
+        let first = try await Self.grey(out, at: 0.01), last = try await Self.grey(out, at: 14.0 / 30 + 0.01)
+        let f29 = try await Self.grey(clip, at: 29.0 / 30 + 0.01), f15 = try await Self.grey(clip, at: 15.0 / 30 + 0.01)
+        // The untagged test clip comes out a little brighter (tagged Rec. 709), so compare order and spacing:
+        // brightest first, darkest last, and as far apart as frames 29 and 15 are (within a third).
+        let middle = try await Self.grey(out, at: 7.0 / 30 + 0.01)
+        #expect(first > middle && middle > last, "greys \(first), \(middle), \(last)")
+        let span = Double(first - last), original = Double(f29 - f15)
+        #expect(abs(span - original) < original / 3, "span \(span), original \(original)")
+    }
+}

@@ -98,7 +98,7 @@ public enum FCP7XMLWriter {
             motion(&x, scale: fill * c.transform.scale,
                    scaleEnd: c.transform.scaleEnd.flatMap { $0 != c.transform.scale ? fill * $0 : nil },
                    keyframeFrames: (inF, outF), rotation: -c.transform.rotation, center: center)
-            if c.speed != RationalTime(1) { timeRemap(&x, percent: c.speed.seconds * 100) }
+            if c.speed != RationalTime(1) || c.reversed { timeRemap(&x, percent: c.speed.seconds * 100, reverse: c.reversed) }
             x.close("clipitem")
         }
         x.element("enabled", "TRUE")
@@ -326,8 +326,8 @@ public enum FCP7XMLWriter {
         x.close("filter")
     }
 
-    /// Constant speed (50 for 50 % slow motion), as the Time Remap filter.
-    static func timeRemap(_ x: inout XMLBuilder, percent: Double) {
+    /// Constant speed (50 for 50 % slow motion), as the Time Remap filter; `reverse` plays the in–out range backwards.
+    static func timeRemap(_ x: inout XMLBuilder, percent: Double, reverse: Bool = false) {
         let n = FCPXMLWriter.number
         x.open("filter")
         x.open("effect")
@@ -353,7 +353,7 @@ public enum FCP7XMLWriter {
         x.open("parameter", [("authoringApp", "PremierePro")])
         x.element("parameterid", "reverse")
         x.element("name", "reverse")
-        x.element("value", "FALSE")
+        x.element("value", reverse ? "TRUE" : "FALSE")
         x.close("parameter")
         x.open("parameter", [("authoringApp", "PremierePro")])
         x.element("parameterid", "frameblending")

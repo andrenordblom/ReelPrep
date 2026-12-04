@@ -93,10 +93,13 @@ public struct FCPSpineClip: Sendable {
     public var volumeDB: Double?
     /// An empty slot: written as a `<gap>` (no asset; `assetIndex`, source and transform unused).
     public var isGap = false
+    /// Played backwards: the same source range (`sourceIn` … `sourceIn` + duration × speed), last frame first.
+    public var reversed = false
 
     public init(assetIndex: Int, name: String, duration: RationalTime, sourceIn: RationalTime,
                 speed: RationalTime = RationalTime(1), transform: FCPTransform = .identity,
-                stabilize: Bool = true, volumeDB: Double? = nil) {
+                stabilize: Bool = true, volumeDB: Double? = nil, reversed: Bool = false) {
+        self.reversed = reversed
         self.assetIndex = assetIndex
         self.name = name
         self.duration = duration

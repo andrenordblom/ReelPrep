@@ -24,7 +24,20 @@ public enum ReelRenderer {
     /// Renders `timeline` to `url`; `progress` goes from 0 to 1. The song fades out over its last `songFadeOut` seconds.
     public static func render(_ timeline: FCPTimeline, to url: URL, songFadeOut: Double = 1,
                               progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
-        let (composition, videoComposition, audioMix) = try await build(timeline, songFadeOut: songFadeOut)
+        // Reversed cuts: their part of the original, written backwards to temporary files first.
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("ReelPrep-reversed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        var reversedFiles: [Int: URL] = [:]
+        for (i, c) in timeline.clips.enumerated() where c.reversed && !c.isGap {
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            let a = timeline.assets[c.assetIndex]
+            let range = CMTimeRange(start: (c.sourceIn - a.start).cmTime, duration: (c.duration * c.speed).cmTime)
+            let out = scratch.appendingPathComponent("\(i).mov")
+            try await Reverser.reverse(a.url, range: range, maxSide: 2 * Double(max(timeline.format.width, timeline.format.height)),
+                                       bitRate: 60_000_000, to: out)
+            reversedFiles[i] = out
+        }
+        let (composition, videoComposition, audioMix) = try await build(timeline, songFadeOut: songFadeOut, reversedFiles: reversedFiles)
         try? FileManager.default.removeItem(at: url)
         guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
             throw RenderError.failed("no export session")
@@ -50,7 +63,9 @@ public enum ReelRenderer {
     }
 
     /// The composition, its video composition (framing, logo) and audio mix (the song's fade-out).
-    public static func build(_ t: FCPTimeline, songFadeOut: Double = 1) async throws
+    /// `reversedFiles`: for reversed cuts (by index in `t.clips`), their source range already written backwards
+    /// (`Reverser`); without one, a reversed cut plays forwards.
+    public static func build(_ t: FCPTimeline, songFadeOut: Double = 1, reversedFiles: [Int: URL] = [:]) async throws
         -> (AVMutableComposition, AVMutableVideoComposition, AVMutableAudioMix?) {
         let W = Double(t.format.width), H = Double(t.format.height)
         let composition = AVMutableComposition()
@@ -69,7 +84,7 @@ public enum ReelRenderer {
             return a
         }
 
-        for c in t.clips {
+        for (index, c) in t.clips.enumerated() {
             let duration = c.duration.cmTime
             let range = CMTimeRange(start: cursor, duration: duration)
             let instruction = AVMutableVideoCompositionInstruction()
@@ -79,17 +94,24 @@ public enum ReelRenderer {
                 video.insertEmptyTimeRange(range)
             } else {
                 let a = t.assets[c.assetIndex]
-                guard let source = try await asset(a.url).loadTracks(withMediaType: .video).first else {
+                let reversedFile = reversedFiles[index]
+                guard let source = try await asset(reversedFile ?? a.url).loadTracks(withMediaType: .video).first else {
                     throw RenderError.noVideo(a.name)
                 }
                 let (natural, preferred) = try await source.load(.naturalSize, .preferredTransform)
-                let used = (c.duration * c.speed).cmTime
-                let sourceRange = CMTimeRange(start: (c.sourceIn - a.start).cmTime, duration: used)
+                var used = (c.duration * c.speed).cmTime
+                var sourceRange = CMTimeRange(start: (c.sourceIn - a.start).cmTime, duration: used)
+                if reversedFile != nil {
+                    // The backwards copy holds just this range, from 0 (a frame short at most: fill with its last).
+                    let available = try await source.load(.timeRange).duration
+                    used = CMTimeMinimum(used, available)
+                    sourceRange = CMTimeRange(start: .zero, duration: used)
+                }
                 do { try video.insertTimeRange(sourceRange, of: source, at: cursor) } catch {
                     throw RenderError.failed("\(c.name) \(sourceRange.start.seconds)+\(sourceRange.duration.seconds) s at \(cursor.seconds) s "
                                              + "(source \(try await source.load(.timeRange).duration.seconds) s): \(error.localizedDescription)")
                 }
-                if c.speed != RationalTime(1) {
+                if CMTimeCompare(used, duration) != 0 {
                     video.scaleTimeRange(CMTimeRange(start: cursor, duration: used), toDuration: duration)
                 }
                 let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: video)

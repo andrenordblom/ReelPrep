@@ -123,15 +123,29 @@ public enum FCPXMLWriter {
                 throw FCPXMLError.invalid("Clip \(c.name): source range \(c.sourceIn)+\(sourceUsed) outside the file")
             }
             // With a retime, the clip's local time ("start") is the retimed time; the timeMap maps it
-            // back to the file's time. Both start at the asset's start.
-            let retimed = c.speed != RationalTime(1)
-            let localStart = retimed ? asset.start + (c.sourceIn - asset.start) / c.speed : c.sourceIn
+            // back to the file's time. Both start at the asset's start. Reversed, the map runs from the file's
+            // end back to its start, so local time t shows file time start + duration − (t − start) × speed, and
+            // the clip starts where that is the end of its source range.
+            let retimed = c.speed != RationalTime(1) || c.reversed
+            let exactStart = c.reversed ? asset.start + (asset.start + asset.duration - (c.sourceIn + sourceUsed)) / c.speed
+                : (retimed ? asset.start + (c.sourceIn - asset.start) / c.speed : c.sourceIn)
+            // On a frame of the project: connected items (the logos) are placed in this clip's local time, and Final
+            // Cut wants them on an edit frame boundary. A 30/60 fps clip (not 29.97) or a timecode start puts the exact
+            // start between project frames ("not on an edit frame boundary", the user, 2026-12-04), so it moves back
+            // (or forward, at the file's start) by less than a frame.
+            let localStart = onFrame(exactStart, not: asset.start, frame: timeline.format.frameDuration ?? .fd29_97)
             func local(_ timelineTime: RationalTime) -> RationalTime { localStart + (timelineTime - offsets[i]) }
 
             x.open("asset-clip", [("ref", assetIDs[c.assetIndex]), ("offset", offsets[i].fcpxml), ("name", c.name),
                                   ("start", localStart.fcpxml), ("duration", c.duration.fcpxml),
                                   ("format", assetFormat[c.assetIndex]), ("tcFormat", "NDF")])
-            if retimed {
+            if c.reversed {
+                x.open("timeMap")
+                x.empty("timept", [("time", asset.start.fcpxml), ("value", (asset.start + asset.duration).fcpxml), ("interp", "linear")])
+                x.empty("timept", [("time", (asset.start + asset.duration / c.speed).fcpxml),
+                                   ("value", asset.start.fcpxml), ("interp", "linear")])
+                x.close("timeMap")
+            } else if retimed {
                 x.open("timeMap")
                 x.empty("timept", [("time", asset.start.fcpxml), ("value", asset.start.fcpxml), ("interp", "smooth2")])
                 x.empty("timept", [("time", (asset.start + asset.duration / c.speed).fcpxml),
@@ -190,6 +204,13 @@ public enum FCPXMLWriter {
                 x.close("asset-clip")
             }
         }
+    }
+
+    /// `t` on the project's frame grid (29.97: multiples of 1001/30000 s): the frame at or before it, unless that is
+    /// before `lower`.
+    static func onFrame(_ t: RationalTime, not lower: RationalTime, frame fd: RationalTime = .fd29_97) -> RationalTime {
+        let down = fd * t.floorDiv(fd)
+        return down >= lower ? down : down + fd
     }
 
     package static func number(_ v: Double) -> String {

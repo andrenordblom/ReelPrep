@@ -240,12 +240,17 @@ struct CutContext {
     let clip: ClipInfo
     let slot: Slot?
     let plan: ReelPlan
+    /// The preview plays this cut from the backwards copy (a reversed clip whose copy is ready): proxy time r shows
+    /// the clip at (clip duration − r).
+    var backwards = false
     var neededSeconds: Double {
         guard let s = slot else { return 0 }
         return (plan.frameDuration * (s.endFrame - s.startFrame) * s.speed).seconds
     }
     var inOffset: Double { slot.map { ($0.sourceIn - clip.start).seconds } ?? 0 }
     var rate: Float { slot.map { Float($0.speed.seconds) } ?? 1 }
+    /// Where in the player's copy the cut starts playing: the window's start, or for a backwards copy its end.
+    var playStart: Double { backwards ? clip.duration.seconds - inOffset - neededSeconds : inOffset }
     /// Whether the logo is on screen at reel frame `f` (the intro logo before its end, the outro from its start).
     func logoShown(at f: Int64) -> Bool {
         (plan.introEndFrame.map { f < $0 } ?? false) || (plan.outroStartFrame.map { f >= $0 } ?? false)
@@ -258,7 +263,7 @@ struct CutContext {
     /// The reel frame a player at `seconds` (proxy time) shows.
     func reelFrame(atPlayerSeconds seconds: Double) -> Int64 {
         guard let s = slot else { return 0 }
-        let f = s.startFrame + Int64(((seconds - inOffset) / s.speed.seconds / plan.frameDuration.seconds).rounded(.down))
+        let f = s.startFrame + Int64(((seconds - playStart) / s.speed.seconds / plan.frameDuration.seconds).rounded(.down))
         return min(max(f, s.startFrame), s.endFrame - 1)
     }
 }
@@ -447,7 +452,8 @@ struct CutDetailView: View {
                     let t = min(max(0, grab! + g.translation.width / W * dur), maxStart)
                     project.inPoints[cut.clip.url] = t
                     cutPlayer.stop()
-                    cutPlayer.seek(t)
+                    // The cut's first frame: the window's start, or its end when the clip plays backwards.
+                    cutPlayer.seek(cut.backwards ? dur - t - need : t)
                 }
                 .onEnded { _ in grab = nil })
             .help("Drag the yellow window to choose the part of the clip used; its length is fixed by the cut")
@@ -463,6 +469,14 @@ struct CutDetailView: View {
             Text(String(format: "from %.2f s", cut.inOffset)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             Button("Centre in clip") { project.inPoints[cut.clip.url] = nil }
                 .disabled(project.inPoints[cut.clip.url] == nil)
+            Toggle(isOn: Binding(get: { project.reversed.contains(cut.clip.url) }, set: { on in
+                if on { project.reversed.insert(cut.clip.url) } else { project.reversed.remove(cut.clip.url) }
+            })) { Label("Reverse", systemImage: "backward") }
+                .toggleStyle(.switch).controlSize(.small)
+                .help("Play this clip's part backwards, last frame first (in the preview, the video export and the editor)")
+            if project.reversed.contains(cut.clip.url) && project.reversedProxies[cut.clip.url] == nil {
+                ProgressView().controlSize(.small).help("Making the backwards preview copy…")
+            }
             Spacer()
         }
     }

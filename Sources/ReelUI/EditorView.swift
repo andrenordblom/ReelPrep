@@ -36,7 +36,8 @@ public struct EditorView: View {
         let plan = project.plan
         let _ = planCache.plan = plan
         let cut = project.selectedClip.flatMap { url in
-            project.clips.first { $0.url == url }.map { CutContext(clip: $0, slot: project.slot(for: url, in: plan), plan: plan) }
+            project.clips.first { $0.url == url }.map { CutContext(clip: $0, slot: project.slot(for: url, in: plan), plan: plan,
+                                                                  backwards: project.previewBackwards(url)) }
         }
         GeometryReader { geo in
         // Library | editor | preview, with draggable dividers; the widths are kept (and remembered), so
@@ -137,6 +138,11 @@ public struct EditorView: View {
             loadPlayer(cut)
         }
         .onChange(of: cut?.inOffset) { if !followingPlayhead { syncWindow(cut) } }
+        // Reversed on or off, or its backwards copy is ready: the preview switches copy.
+        .onChange(of: cut?.backwards) {
+            if followingPlayhead { followPlayhead(plan) } else { loadPlayer(cut) }
+            cutPlayer.refreshZoom()
+        }
         .onChange(of: cut?.neededSeconds) { if !followingPlayhead { syncWindow(cut) } }
         .onChange(of: project.beats.playing) { followPlayhead(plan) }
     }
@@ -185,7 +191,7 @@ public struct EditorView: View {
 
     func playheadCut(_ plan: ReelPlan) -> CutContext? {
         guard let url = playheadClip, let c = project.clips.first(where: { $0.url == url }) else { return nil }
-        return CutContext(clip: c, slot: project.slot(for: url, in: plan), plan: plan)
+        return CutContext(clip: c, slot: project.slot(for: url, in: plan), plan: plan, backwards: project.previewBackwards(url))
     }
 
     /// Shows the reel's frame at the playhead in the preview (playing along at the cut's speed).
@@ -198,13 +204,15 @@ public struct EditorView: View {
         let c = project.reelClips[s.clipIndex]
         if !followingPlayhead { followingPlayhead = true }
         if playheadClip != c.url { playheadClip = c.url }
-        guard let proxy = project.proxies[c.url] else { cutPlayer.endReel(); return }
-        let src = (s.sourceIn - c.start).seconds + (t - (plan.frameDuration * s.startFrame).seconds) * s.speed.seconds
+        guard let proxy = project.previewProxy(c.url) else { cutPlayer.endReel(); return }
+        let here = CutContext(clip: c, slot: s, plan: plan, backwards: project.previewBackwards(c.url))
+        let src = here.playStart + (t - (plan.frameDuration * s.startFrame).seconds) * s.speed.seconds
         // The next cut, so the preview can have it ready.
         var next: (proxy: URL, slot: Int, time: Double, rate: Float)?
         if n + 1 < plan.slots.count {
             let ns = plan.slots[n + 1], nc = project.reelClips[ns.clipIndex]
-            if let np = project.proxies[nc.url] { next = (np, n + 1, (ns.sourceIn - nc.start).seconds, Float(ns.speed.seconds)) }
+            let nextCut = CutContext(clip: nc, slot: ns, plan: plan, backwards: project.previewBackwards(nc.url))
+            if let np = project.previewProxy(nc.url) { next = (np, n + 1, nextCut.playStart, Float(ns.speed.seconds)) }
         }
         cutPlayer.followReel(proxy: proxy, slot: n, time: src, rate: Float(s.speed.seconds), playing: project.beats.playing,
                              next: next)
@@ -212,24 +220,26 @@ public struct EditorView: View {
 
     /// The zoom effect of the cut a proxy belongs to, in the proxy's time.
     func zoomEffect(_ proxy: URL) -> PushAnimation? {
-        guard let url = project.proxies.first(where: { $0.value == proxy })?.key,
+        let backwards = project.reversedProxies.values.contains(proxy)
+        guard let url = (backwards ? project.reversedProxies : project.proxies).first(where: { $0.value == proxy })?.key,
               let c = project.clips.first(where: { $0.url == url }) else { return nil }
         let plan = planCache.plan ?? project.plan
-        let cut = CutContext(clip: c, slot: project.slot(for: url, in: plan), plan: plan)
+        let cut = CutContext(clip: c, slot: project.slot(for: url, in: plan), plan: plan,
+                             backwards: backwards && project.previewBackwards(url))
         let r = project.reframe(for: c)
         guard r.push != 0, cut.neededSeconds > 0 else { return nil }
-        return PushAnimation(start: cut.inOffset, duration: cut.neededSeconds, from: r.pushScale(at: 0), to: r.pushScale(at: 1))
+        return PushAnimation(start: cut.playStart, duration: cut.neededSeconds, from: r.pushScale(at: 0), to: r.pushScale(at: 1))
     }
 
     func loadPlayer(_ cut: CutContext?) {
-        guard let cut, let proxy = project.proxies[cut.clip.url] else { cutPlayer.stop(); return }
+        guard let cut, let proxy = project.previewProxy(cut.clip.url) else { cutPlayer.stop(); return }
         cutPlayer.load(proxy)
         syncWindow(cut)
     }
 
     func syncWindow(_ cut: CutContext?) {
         guard let cut else { return }
-        cutPlayer.setWindow(start: cut.inOffset, end: cut.inOffset + cut.neededSeconds, rate: cut.rate)
+        cutPlayer.setWindow(start: cut.playStart, end: cut.playStart + cut.neededSeconds, rate: cut.rate)
     }
 
     /// A thin divider between panes; drag it to resize (`resize` gets the drag's distance from its start).
@@ -796,6 +806,7 @@ public struct EditorView: View {
                         Text("\(n + 1)").font(.caption2.bold())
                         if logo { Image(systemName: "seal.fill").font(.system(size: 8)).help("Logo on screen") }
                         if fixed { Image(systemName: "pin.fill").font(.system(size: 8)).help("Length set by hand (right-click the edge for automatic)") }
+                        if s.reversed { Image(systemName: "backward.fill").font(.system(size: 8)).help("Plays backwards") }
                     }
                     Text(c.name).font(.system(size: 9)).lineLimit(1)
                     Text(s.beatsLabel).font(.system(size: 8)).opacity(0.8)
