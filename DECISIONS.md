@@ -224,3 +224,10 @@ Choices made here:
 - Then (the user): a cut dragged longer eats into the first empty slot after it, so the cuts after the slot
   stay put, as dropping a clip into the reel already did. Fully eaten, the slot is removed; dragged back in the
   same drag, it comes back where it was. Past the slot, the cuts after it move along and the wall applies.
+
+## 2026-12-07 — Clear All crashed, and the cleared reel came back
+
+- Clear All crashed: the timeline redrew cuts from a plan made before the clips were emptied and indexed past
+  them. Every lookup of a cut's clip in the UI now skips a cut whose clip isn't there.
+- The reel then reopened at launch, because the saved edit was never told about Clear All. Clear All now moves
+  the shoot's saved edit to the Trash (recoverable) and forgets the last reel, so it starts truly fresh.

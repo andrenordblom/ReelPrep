@@ -66,6 +66,25 @@ import FCPXMLKit
         #expect(cut.reelFrame(atPlayerSeconds: 1.5) == 44)
     }
 
+    @Test func clearAllForgetsTheSavedEdit() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("rp-clear-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let p = ReelProject()
+        p.projectsFolder = folder
+        p.discard = { try? FileManager.default.removeItem(at: $0) }
+        let a = clip("A"), b = clip("B")
+        p.setClipsForTesting([a, b])
+        p.setSongForTesting(SongInfo(url: URL(fileURLWithPath: "/tmp/song.m4a"), name: "song", duration: RationalTime(30),
+                                     channels: 2, sampleRate: 44100), beats: (1...59).map { Double($0) * 0.5 })
+        p.autosave()
+        let saved = try #require(p.documentURL(for: p.exportFolder))
+        #expect(FileManager.default.fileExists(atPath: saved.path))
+        p.clearAll()
+        #expect(!FileManager.default.fileExists(atPath: saved.path))
+        #expect(UserDefaults.standard.string(forKey: "lastProject") == nil)
+        #expect(p.clips.isEmpty && p.plan.slots.isEmpty)
+    }
+
     @Test func framingAndBeatEditsShareOneHistory() {
         let p = ReelProject()
         let a = clip("A")

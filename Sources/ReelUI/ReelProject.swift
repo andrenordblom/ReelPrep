@@ -70,6 +70,8 @@ public final class ReelProject {
     /// After Clear All, the next drop starts fresh instead of picking up the folder's saved edit.
     @ObservationIgnored private var freshStart = false
     @ObservationIgnored private var lastSaved: Data?
+    /// How Clear All gets rid of the saved edit (tests delete instead of using the Trash).
+    @ObservationIgnored var discard: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
 
     let defaults = UserDefaults.standard
 
@@ -251,6 +253,17 @@ public final class ReelProject {
         defaults.removeObject(forKey: "logoPath")
     }
 
+    /// Clear All: starts over and forgets the reel's saved edit (to the Trash, so it can be put back), so it
+    /// neither opens at the next launch nor comes back when the shoot's clips are dropped again.
+    public func clearAll() {
+        burst?.cancel()
+        burst = nil
+        if let url = documentURL(for: exportFolder), FileManager.default.fileExists(atPath: url.path) { discard(url) }
+        defaults.removeObject(forKey: "lastProject")
+        lastSaved = nil
+        clear()
+    }
+
     /// Starts a new reel: forgets the clips, the song and the logo; keeps the settings.
     public func clear() {
         removeLogo()
@@ -341,7 +354,7 @@ public final class ReelProject {
             }
         }
         if selectedClip == nil {
-            selectedClip = plan.slots.first.map { reelClips[$0.clipIndex].url } ?? clips.first { !$0.isPlaceholder }?.url
+            selectedClip = plan.slots.first.flatMap { reelClips[safe: $0.clipIndex]?.url } ?? clips.first { !$0.isPlaceholder }?.url
         }
     }
 
@@ -396,7 +409,7 @@ public final class ReelProject {
     public func move(_ url: URL, before target: URL?) {
         guard url != target, let from = clips.firstIndex(where: { $0.url == url }) else { return }
         excluded.remove(url)
-        let lastPlaced = plan.slots.last.map { reelClips[$0.clipIndex].url }
+        let lastPlaced = plan.slots.last.flatMap { reelClips[safe: $0.clipIndex]?.url }
         let c = clips.remove(at: from)
         var to: Int
         if let t = target, let i = clips.firstIndex(where: { $0.url == t }) {
@@ -415,7 +428,7 @@ public final class ReelProject {
     public func insert(_ url: URL, before target: URL?) {
         guard url != target, let from = clips.firstIndex(where: { $0.url == url }), !clips[from].isPlaceholder else { return }
         let before = clips
-        let lastPlaced = plan.slots.last.map { reelClips[$0.clipIndex].url }
+        let lastPlaced = plan.slots.last.flatMap { reelClips[safe: $0.clipIndex]?.url }
         var list = clips
         let c = list.remove(at: from)
         let to: Int

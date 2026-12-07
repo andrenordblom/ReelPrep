@@ -28,7 +28,7 @@ for this Mac).
   remembered. "New Reel" starts over.
 - **Saved as you work:** every change is saved (one file per shoot folder, in
   ~/Library/Application Support/ReelPrep/Projects). ReelPrep opens the last reel at launch, and dropping a
-  shoot's clips again brings back its edit. After Clear All, the next drop starts fresh.
+  shoot's clips again brings back its edit. Clear All moves the saved edit to the Trash and starts fresh.
 - **Open FCPXML…** (⌘O, or drop the file on the window): rebuilds the reel from an FCPXML ReelPrep wrote, the
   cuts in order with their lengths, in-points, framing, tilt, zoom effect and direction, empty slots, the
   song's start and the logo. The other clips in the same folder come into the library, left out. Changes made

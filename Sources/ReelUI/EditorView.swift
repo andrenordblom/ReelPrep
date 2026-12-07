@@ -201,7 +201,7 @@ public struct EditorView: View {
             if !project.beats.playing { cutPlayer.endReel() }
             return
         }
-        let c = project.reelClips[s.clipIndex]
+        guard let c = project.reelClips[safe: s.clipIndex] else { cutPlayer.endReel(); return }
         if !followingPlayhead { followingPlayhead = true }
         if playheadClip != c.url { playheadClip = c.url }
         guard let proxy = project.previewProxy(c.url) else { cutPlayer.endReel(); return }
@@ -209,8 +209,8 @@ public struct EditorView: View {
         let src = here.playStart + (t - (plan.frameDuration * s.startFrame).seconds) * s.speed.seconds
         // The next cut, so the preview can have it ready.
         var next: (proxy: URL, slot: Int, time: Double, rate: Float)?
-        if n + 1 < plan.slots.count {
-            let ns = plan.slots[n + 1], nc = project.reelClips[ns.clipIndex]
+        if n + 1 < plan.slots.count, let nc = project.reelClips[safe: plan.slots[n + 1].clipIndex] {
+            let ns = plan.slots[n + 1]
             let nextCut = CutContext(clip: nc, slot: ns, plan: plan, backwards: project.previewBackwards(nc.url))
             if let np = project.previewProxy(nc.url) { next = (np, n + 1, nextCut.playStart, Float(ns.speed.seconds)) }
         }
@@ -267,7 +267,7 @@ public struct EditorView: View {
     func library(_ plan: ReelPlan) -> some View {
         let reel = project.reelClips
         var cutOf: [URL: Int] = [:]
-        for (n, s) in plan.slots.enumerated() { cutOf[reel[s.clipIndex].url] = n + 1 }
+        for (n, s) in plan.slots.enumerated() { if let c = reel[safe: s.clipIndex] { cutOf[c.url] = n + 1 } }
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Library").font(.headline)
@@ -443,8 +443,8 @@ public struct EditorView: View {
                 .help("Start over: take out the clips, the song and the logo (settings stay)")
                 .disabled(project.clips.isEmpty && project.songURL == nil && project.logoURL == nil)
                 .confirmationDialog("Clear the reel and start over?", isPresented: $confirmClear) {
-                    Button("Clear All", role: .destructive) { cutPlayer.stop(); project.clear() }
-                } message: { Text("The clips, the song and the logo are taken out. Your files are not touched.") }
+                    Button("Clear All", role: .destructive) { cutPlayer.stop(); project.clearAll() }
+                } message: { Text("The clips, the song and the logo are taken out, and the saved edit goes to the Trash. Your files are not touched.") }
             Spacer()
             if project.loading {
                 ProgressView(value: project.loadingProgress).frame(width: 80)
@@ -527,11 +527,12 @@ public struct EditorView: View {
         let offset = (fd * plan.songInFrames).seconds
         return ZStack(alignment: .topLeading) {
             Color.clear
+            // A plan drawn a moment after the clips changed (Clear All) may point past them: those cuts are skipped.
             ForEach(Array(plan.slots.enumerated()), id: \.offset) { n, s in
-                let c = reel[s.clipIndex]
+                if let c = reel[safe: s.clipIndex] {
                 let x = ((fd * s.startFrame).seconds + offset) * pps
                 let w = (fd * (s.endFrame - s.startFrame)).seconds * pps
-                let next: URL? = n + 1 < plan.slots.count ? reel[plan.slots[n + 1].clipIndex].url : nil
+                let next: URL? = n + 1 < plan.slots.count ? reel[safe: plan.slots[n + 1].clipIndex]?.url : nil
                 Group {
                     if c.isPlaceholder {
                         emptyTile(plan, n: n, slot: s, clip: c, width: max(w - 2, 3), height: 140)
@@ -541,6 +542,7 @@ public struct EditorView: View {
                 }
                     .overlay(alignment: .trailing) { edgeHandle(plan, slot: s, clip: c, pps: pps, offset: offset) }
                     .offset(x: x, y: 58)
+                }
             }
             // End of the reel: drop here to add a clip after the last cut.
             let end = ((fd * plan.totalFrames).seconds + offset) * pps
@@ -888,4 +890,9 @@ struct PlayheadPin<Content: View>: View {
     var body: some View {
         content().offset(x: offset(model.playhead), y: 12)
     }
+}
+
+extension Array {
+    /// The element at `i`, or nil when `i` is out of range (views drawn from a plan made before the clips changed).
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
