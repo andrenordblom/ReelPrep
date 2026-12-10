@@ -101,7 +101,8 @@ public enum ReelImport {
             }
             if let logo, let s = reel.logoScale {
                 let one = ReelTimelineBuilder.logoScale(logo: logo, frameWidth: frameWidth, frameHeight: frameHeight, widthShare: 1)
-                settings.logoWidth = ((s / one) * 100).rounded() / 100
+                let share = ((s / one) * 100).rounded() / 100
+                if frameWidth > frameHeight { settings.logoWidthLandscape = share } else { settings.logoWidth = share }
             }
         }
         edit.settings = settings

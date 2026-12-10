@@ -56,7 +56,7 @@ for this Mac).
   framing. Switching from landscape to vertical suggests **Crop to Vertical**: every cut keeps the middle of
   its landscape framing (same zoom and tilt), then a **Position** slider under the clip (or dragging the
   preview) picks which part shows, left to right. Back in landscape the landscape framing is as it was.
-  The logo is the same size in both (a share of the frame's short side).
+  The logo is 66 % of the frame width in vertical and 33 % in landscape.
 - **Preview** (right, the reel's format): drag to pan, pinch to zoom, with the logo where it shows. Zoom and Tilt sliders sit under the clip in the centre. Tilt straightens
   a clip that is a degree or two off (slider, arrows in 0.1° steps, or rotate with two fingers; ±10°), with a
   level grid while tilting. The crop follows: the clip is scaled just enough that no corner shows.

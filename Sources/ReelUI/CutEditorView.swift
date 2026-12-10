@@ -308,7 +308,7 @@ struct CutPreviewView: View {
                         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !inside)) { _ in
                             let f = inside ? cut.reelFrame(atPlayerSeconds: cutPlayer.player.currentTime().seconds) : s.startFrame
                             if cut.logoShown(at: f) {
-                                Image(nsImage: img).resizable().scaledToFit().frame(width: min(w, h) * project.settings.logoWidth)
+                                Image(nsImage: img).resizable().scaledToFit().frame(width: w * project.settings.logoShare(frameWidth: shape.width, frameHeight: shape.height))
                             }
                         }
                         .allowsHitTesting(false)

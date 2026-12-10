@@ -246,7 +246,7 @@ Choices made here:
   "Keep the Vertical Framing" when the vertical one was set before. Clips never framed vertically are cropped
   either way, so "export both" without visiting vertical gives the middle crop.
 - A Position slider (left-right) under the clip shows when the clip has room to move sideways.
-- The logo's width share is of the frame's short side, so it is the same size in both formats (vertical
-  unchanged). Reading an FCPXML takes the format from the project's sequence.
+- The logo: 66 % of the frame width in vertical, 33 % in landscape (the user; `logoWidthLandscape`, nil = 33 %,
+  optional so saved settings still read). Reading an FCPXML takes the format from the project's sequence.
 - Export both: a save-panel checkbox writes "Name vertical" and "Name landscape" next to each other (FCPXML /
   FCP7 XML, or two .mp4 renders one after the other).

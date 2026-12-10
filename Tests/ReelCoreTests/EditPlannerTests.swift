@@ -169,6 +169,9 @@ import FCPXMLKit
         // A tall logo is fitted by height first: 500×2000 fits to 480 wide, so scale = 712.8 / 480.
         let tall = LogoInfo(url: URL(fileURLWithPath: "/tmp/l.png"), name: "l", width: 500, height: 2000)
         #expect(abs(ReelTimelineBuilder.logoScale(logo: tall, frameWidth: 1080, frameHeight: 1920, widthShare: 0.66) - 1.485) < 1e-9)
+        // Landscape: 33 % of the width unless set.
+        let s = PlanSettings()
+        #expect(s.logoShare(frameWidth: 1920, frameHeight: 1080) == 0.33 && s.logoShare(frameWidth: 1080, frameHeight: 1920) == 0.66)
     }
 
     @Test func timelineMutesClipsAndValidates() throws {

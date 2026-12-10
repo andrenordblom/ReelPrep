@@ -19,8 +19,16 @@ public struct PlanSettings: Sendable, Codable, Equatable {
     /// Show the logo at the start / at the end.
     public var showIntroLogo = true
     public var showOutroLogo = true
-    /// Logo width as a share of the frame's short side (the width of a vertical reel, the height of a landscape one).
+    /// Logo width as a share of the frame width: `logoWidth` in a vertical reel, `logoWidthLandscape` in a landscape
+    /// one (nil: 33 %, optional so settings saved before landscape still read).
     public var logoWidth: Double = 0.66
+    public var logoWidthLandscape: Double?
+    public static let defaultLandscapeLogoWidth = 0.33
+
+    /// The logo's share of the frame width in a `width`×`height` frame.
+    public func logoShare(frameWidth: Int, frameHeight: Int) -> Double {
+        frameWidth > frameHeight ? logoWidthLandscape ?? Self.defaultLandscapeLogoWidth : logoWidth
+    }
     /// Apply FCP's automatic stabilization to every cut.
     public var stabilize: Bool = true
 
@@ -285,7 +293,7 @@ public enum ReelTimelineBuilder {
                                 height: logo.height, colorSpace: "1-13-1")
             assets.append(FCPAsset(name: logo.name, url: logo.url, duration: .zero, kind: .still(fmt)))
             let t = FCPTransform(scale: logoScale(logo: logo, frameWidth: format.width, frameHeight: format.height,
-                                                  widthShare: settings.logoWidth))
+                                                  widthShare: settings.logoShare(frameWidth: format.width, frameHeight: format.height)))
             if let e = plan.introEndFrame, e > 0 {
                 overlays.append(FCPOverlay(assetIndex: logoIndex, name: "\(logo.name) (intro)", start: .zero,
                                            duration: fd * e, transform: t))
@@ -300,11 +308,10 @@ public enum ReelTimelineBuilder {
     }
 
     /// FCP fits a still into the frame (whole image visible); this is the scale on top of that
-    /// which makes the logo `widthShare` of the frame's short side (its width when vertical, its height when
-    /// landscape: the logo is as big in both).
+    /// which makes the logo `widthShare` of the frame width.
     public static func logoScale(logo: LogoInfo, frameWidth: Int, frameHeight: Int, widthShare: Double) -> Double {
         let fit = min(Double(frameWidth) / Double(logo.width), Double(frameHeight) / Double(logo.height))
         let fittedWidth = Double(logo.width) * fit
-        return widthShare * Double(min(frameWidth, frameHeight)) / fittedWidth
+        return widthShare * Double(frameWidth) / fittedWidth
     }
 }

@@ -26,6 +26,7 @@ import FCPXMLKit
         settings.introBeats = 1.5
         settings.outroBeats = 2
         settings.logoWidth = 0.5
+        settings.logoWidthLandscape = 0.3
         let counts = [0: 5, 1: 4, 2: 2, 3: 3, 4: 6]
         let inPoints: [Int: Double] = [0: 2.4, 1: 1.3, 3: 0.7, 4: 3.1]
         let reframes: [Int: Reframe] = [0: Reframe(zoom: 1.2, dx: 40, dy: -25, angle: 2.5, push: 3),
@@ -63,7 +64,7 @@ import FCPXMLKit
         #expect(e.settings.songStartBeat == 3)
         #expect(e.settings.introBeats == 1.5)
         #expect(e.settings.outroBeats == 2)   // (3 would be the last cut's start: the default, nil)
-        #expect(e.settings.logoWidth == 0.5)
+        #expect(e.settings.logoShare(frameWidth: shape.width, frameHeight: shape.height) == (shape == .vertical ? 0.5 : 0.3))
         #expect(e.reversed == [1, 3])
         let again = EditPlanner.plan(clips: clips, beats: beats, songDuration: 60, settings: e.settings,
                                      inPoints: e.inPoints, halfBeatCounts: e.halfBeatCounts, reversed: e.reversed)
