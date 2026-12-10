@@ -70,4 +70,31 @@ import FCPXMLKit
         #expect(Reframe(push: 40).clamped(w: 2160, h: 3840).push == Reframe.maxPush)
         #expect(Reframe(push: 4).pushScale(at: 0.5) == 1.02)
     }
+
+    @Test func croppingLandscapeToVerticalKeepsTheMiddleZoomAndTilt() {
+        // A 4K landscape clip, zoomed and moved right in the landscape reel: the vertical crop shows the same point of
+        // the clip in the middle, at the same zoom over fill (the landscape frame scaled to 1920 high: 16/9 bigger).
+        let l = Reframe(zoom: 1.5, dx: 300, dy: -40, angle: 1, push: 3)
+        let v = l.carried(w: 3840, h: 2160, from: .landscape, to: .vertical)
+        let k = l.renderedSize(w: 3840, h: 2160, frameW: 1080, frameH: 1920).0 / l.renderedSize(w: 3840, h: 2160, frameW: 1920, frameH: 1080).0
+        #expect(abs(k - 16.0 / 9) < 0.05)   // 16/9 untilted; the tilt's crop differs a little between the frames
+        #expect(abs(Reframe(zoom: 1.5, dx: 300).carried(w: 3840, h: 2160, from: .landscape, to: .vertical).dx - 300 * 16 / 9) < 1e-6)
+        #expect(v.zoom == 1.5 && v.angle == 1 && v.push == 3)
+        #expect(abs(v.dx - 300 * k) < 1e-6 && abs(v.dy + 40 * k) < 1e-6)
+        // Back the other way: the landscape framing comes back.
+        let back = v.carried(w: 3840, h: 2160, from: .vertical, to: .landscape)
+        #expect(abs(back.dx - 300) < 1e-6 && abs(back.dy + 40) < 1e-6)
+        // Centred stays centred.
+        #expect(Reframe.centred.carried(w: 3840, h: 2160, from: .landscape, to: .vertical) == .centred)
+    }
+
+    @Test func horizontalRangeIsTheClipsRoomInTheFrame() {
+        // 3840×2160 in 1080×1920: 1166 px each side; in 1920×1080 at fill: none.
+        let r = Reframe.centred.horizontalRange(w: 3840, h: 2160, in: .vertical)
+        #expect(abs(r.upperBound - (3840 * 1920 / 2160 - 1080) / 2) < 1e-6 && abs(r.lowerBound + r.upperBound) < 1e-6)
+        #expect(Reframe.centred.horizontalRange(w: 3840, h: 2160, in: .landscape) == 0...0)
+        // A portrait clip in the landscape reel fills by width: no room left to right, room up and down.
+        #expect(Reframe.centred.horizontalRange(w: 2160, h: 3840, in: .landscape) == 0...0)
+        #expect(ReelShape(width: 1920, height: 1080) == .landscape && ReelShape(width: 1080, height: 1920) == .vertical)
+    }
 }

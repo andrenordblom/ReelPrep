@@ -1,6 +1,6 @@
 # ReelPrep
 
-Prepares vertical real-estate reels: clips cut on the beat of a song, logo intro and outro, slow motion
+Prepares vertical real-estate reels (or landscape 16:9 films, cropped to vertical when done): clips cut on the beat of a song, logo intro and outro, slow motion
 for 60 fps footage, stabilization, beat markers. It writes a project you open in your editor for the final
 touches and the export (an FCPXML for Final Cut Pro, Final Cut Pro 7 XML for Premiere Pro or DaVinci Resolve),
 or, for a reel that needs no grading, renders the video itself.
@@ -52,7 +52,12 @@ for this Mac).
 - **Selected cut** (middle): the clip's filmstrip with the yellow window to slide. **Reverse** plays the
   cut backwards (the window's part of the clip, last frame first); the first time, a backwards preview copy
   is made, which takes a few seconds.
-- **Preview** (right, 9:16): drag to pan, pinch to zoom, with the logo where it shows. Zoom and Tilt sliders sit under the clip in the centre. Tilt straightens
+- **Format** (toolbar): vertical 9:16 (1080×1920) or landscape 16:9 (1920×1080). Each format keeps its own
+  framing. Switching from landscape to vertical suggests **Crop to Vertical**: every cut keeps the middle of
+  its landscape framing (same zoom and tilt), then a **Position** slider under the clip (or dragging the
+  preview) picks which part shows, left to right. Back in landscape the landscape framing is as it was.
+  The logo is the same size in both (a share of the frame's short side).
+- **Preview** (right, the reel's format): drag to pan, pinch to zoom, with the logo where it shows. Zoom and Tilt sliders sit under the clip in the centre. Tilt straightens
   a clip that is a degree or two off (slider, arrows in 0.1° steps, or rotate with two fingers; ±10°), with a
   level grid while tilting. The crop follows: the clip is scaled just enough that no corner shows.
   Effect: a slow zoom in or out over the whole cut (1-10 %, 3 % standard), played in the preview.
@@ -66,9 +71,11 @@ for this Mac).
   - DaVinci Resolve: the same XML; Resolve is started and the file shown, to bring in with
     File > Import > Timeline (Resolve doesn't import a file it is handed). **Not yet tried in Resolve.**
   - An editor that isn't installed: the file is written and shown in the Finder.
-- **Export Video** (⇧⌘E): renders the reel to an .mp4 (1080×1920, 29.97 fps, H.264, SDR Rec. 709, the song
+  - **Vertical and landscape side by side** (checkbox in the save panel, remembered): both formats, as
+    "Name vertical" and "Name landscape" in the same folder. The same for Export Video.
+- **Export Video** (⇧⌘E): renders the reel to an .mp4 (1080×1920 or 1920×1080, 29.97 fps, H.264, SDR Rec. 709, the song
   fading over its last second) and shows it in the Finder. No stabilization or grading: that's what the editor
-  is for. The command line does the same with `--render reel.mp4` (plus `--tilt` and `--zoom-effect`).
+  is for. The command line does the same with `--render reel.mp4` (plus `--tilt`, `--zoom-effect` and `--landscape`).
 
 `open dist/ReelPrep.app --args <files…>` starts with those files, as if dropped.
 
@@ -114,7 +121,7 @@ warnings, and validates the FCPXML against the DTD inside Final Cut Pro before w
 
 ## What the FCPXML contains
 
-- Project 1080×1920, 29.97 fps, Rec. 709 (FCPXML 1.14, Final Cut Pro 12.4).
+- Project 1080×1920 (landscape: 1920×1080), 29.97 fps, Rec. 709 (FCPXML 1.14, Final Cut Pro 12.4).
 - The original files referenced in place. Nothing is copied or transcoded.
 - Hard cuts on beats, with no transitions. Each clip's window is centred in the clip.
 - 50/59.94/60 fps clips at 50 % speed (a `timeMap`), so a 1 s cut uses 0.5 s of footage. Other rates

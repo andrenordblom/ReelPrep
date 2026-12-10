@@ -12,7 +12,7 @@ import FCPXMLKit
                  frameDuration: fd, fps: fps, width: w, height: h)
     }
 
-    @Test func fcpxmlRoundTrip() throws {
+    @Test(arguments: ReelShape.allCases) func fcpxmlRoundTrip(shape: ReelShape) throws {
         let clips = [
             Self.clip("A", seconds: 12, fd: .fd30, fps: 30),
             Self.clip("B", seconds: 10, fd: .fd59_94, fps: 59.94, start: RationalTime(3600), w: 3840, h: 2160),
@@ -38,15 +38,16 @@ import FCPXMLKit
         let logo = LogoInfo(url: URL(fileURLWithPath: "/tmp/reel/logo.png"), name: "logo", width: 1000, height: 400)
         var transforms: [Int: FCPTransform] = [:]
         for (i, c) in clips.enumerated() {
-            transforms[i] = (reframes[i] ?? .centred).clamped(w: Double(c.width), h: Double(c.height))
-                .fcpTransform(w: Double(c.width), h: Double(c.height))
+            transforms[i] = (reframes[i] ?? .centred).clamped(w: Double(c.width), h: Double(c.height), in: shape)
+                .fcpTransform(w: Double(c.width), h: Double(c.height), in: shape)
         }
         let timeline = ReelTimelineBuilder.timeline(plan: plan, clips: clips, song: song, logo: logo, settings: settings,
-                                                    projectName: "Round trip", transforms: transforms)
+                                                    projectName: "Round trip", transforms: transforms, format: shape.format)
         let xml = try FCPXMLWriter.document(for: timeline)
 
         let reel = try FCPXMLReader.read(xml: xml)
         #expect(reel.projectName == "Round trip")
+        #expect(reel.width == shape.width && reel.height == shape.height)
         #expect(reel.cuts.count == 5)
         #expect(reel.cuts[2].url == nil)
         #expect(reel.cuts[0].url?.lastPathComponent == "A.mov")
@@ -57,7 +58,8 @@ import FCPXMLKit
 
         var base = PlanSettings()
         base.maxLength = 5   // the import drops a limit that would cut the reel short
-        let e = ReelImport.edit(from: reel, clips: clips, beats: beats, songDuration: 60, settings: base, logo: logo)
+        let e = ReelImport.edit(from: reel, clips: clips, beats: beats, songDuration: 60, settings: base, logo: logo,
+                                frameWidth: shape.width, frameHeight: shape.height)
         #expect(e.settings.songStartBeat == 3)
         #expect(e.settings.introBeats == 1.5)
         #expect(e.settings.outroBeats == 2)   // (3 would be the last cut's start: the default, nil)
@@ -70,7 +72,7 @@ import FCPXMLKit
         #expect(again.outroStartFrame == plan.outroStartFrame)
         #expect(again.songInFrames == plan.songInFrames)
         for (i, c) in clips.enumerated() where !c.isPlaceholder {
-            let want = (reframes[i] ?? .centred).clamped(w: Double(c.width), h: Double(c.height))
+            let want = (reframes[i] ?? .centred).clamped(w: Double(c.width), h: Double(c.height), in: shape)
             let got = e.reframes[i] ?? .centred
             #expect(abs(got.zoom - want.zoom) < 1e-3 && abs(got.dx - want.dx) < 0.05 && abs(got.dy - want.dy) < 0.05
                     && abs(got.angle - want.angle) < 0.01 && abs(got.push - want.push) < 0.05, "clip \(i): \(got) vs \(want)")

@@ -12,6 +12,9 @@ public struct ReelDocument: Codable, Equatable, Sendable {
     public var logo: String?
     public var inPoints: [String: Double] = [:]
     public var reframes: [String: Reframe] = [:]
+    /// The reel's frame (nil in files from before landscape: vertical) and the other shape's framing.
+    public var shape: ReelShape?
+    public var otherReframes: [String: Reframe]?
     public var halfBeatCounts: [String: Int] = [:]
     public var reversed: [String] = []
     public var settings = PlanSettings()

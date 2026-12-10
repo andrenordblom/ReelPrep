@@ -19,7 +19,7 @@ public struct PlanSettings: Sendable, Codable, Equatable {
     /// Show the logo at the start / at the end.
     public var showIntroLogo = true
     public var showOutroLogo = true
-    /// Logo width as a share of the frame width.
+    /// Logo width as a share of the frame's short side (the width of a vertical reel, the height of a landscape one).
     public var logoWidth: Double = 0.66
     /// Apply FCP's automatic stabilization to every cut.
     public var stabilize: Bool = true
@@ -300,10 +300,11 @@ public enum ReelTimelineBuilder {
     }
 
     /// FCP fits a still into the frame (whole image visible); this is the scale on top of that
-    /// which makes the logo `widthShare` of the frame width.
+    /// which makes the logo `widthShare` of the frame's short side (its width when vertical, its height when
+    /// landscape: the logo is as big in both).
     public static func logoScale(logo: LogoInfo, frameWidth: Int, frameHeight: Int, widthShare: Double) -> Double {
         let fit = min(Double(frameWidth) / Double(logo.width), Double(frameHeight) / Double(logo.height))
         let fittedWidth = Double(logo.width) * fit
-        return widthShare * Double(frameWidth) / fittedWidth
+        return widthShare * Double(min(frameWidth, frameHeight)) / fittedWidth
     }
 }

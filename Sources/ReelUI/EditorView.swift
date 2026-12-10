@@ -12,6 +12,7 @@ public struct EditorView: View {
     @State private var cutPlayer = CutPlayer()
     @State private var thumbs = ThumbnailStore()
     @State private var dropTarget: String?
+    @State private var confirmCrop = false
     @State private var confirmClear = false
     @State private var libraryDropTargeted = false
     /// The preview shows the cut under the playhead (after playing or seeking) instead of the selected cut.
@@ -84,8 +85,9 @@ public struct EditorView: View {
             Group {
                 if let shown = followingPlayhead ? playheadCut(plan) ?? cut : cut, shown.clip.isPlaceholder {
                     GeometryReader { geo in
-                        let w = max(120, min(geo.size.width - 8, (geo.size.height - 8) * 9 / 16))
-                        Color.black.frame(width: w, height: w * 16 / 9)
+                        let a = project.shape.aspect
+                        let w = max(120, min(geo.size.width - 8, (geo.size.height - 8) * a))
+                        Color.black.frame(width: w, height: w / a)
                             .overlay(Text("Empty slot").foregroundStyle(.secondary))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -439,6 +441,26 @@ public struct EditorView: View {
             }
             Toggle("Fixed", isOn: $project.settings.fixedCuts).toggleStyle(.checkbox).fixedSize()
                 .help("Every cut exactly that many beats (clips that don't fit are left out)")
+            Picker("Format", selection: Binding(get: { project.shape }, set: { new in
+                if new == .vertical { confirmCrop = true } else { project.switchShape(to: new, crop: false) }
+            })) {
+                Image(systemName: "rectangle.portrait").help("Vertical 9:16 (1080×1920)").tag(ReelShape.vertical)
+                Image(systemName: "rectangle").help("Landscape 16:9 (1920×1080)").tag(ReelShape.landscape)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .help("The reel's format: vertical 9:16 or landscape 16:9. Each keeps its own framing.")
+            .confirmationDialog("Crop the landscape reel to vertical?", isPresented: $confirmCrop) {
+                Button("Crop to Vertical") { project.switchShape(to: .vertical, crop: true) }
+                if project.otherShapeFramed {
+                    Button("Keep the Vertical Framing") { project.switchShape(to: .vertical, crop: false) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Each cut keeps the middle of its landscape framing, at the same zoom and tilt. Then select a cut "
+                     + "and drag the preview or the Position slider to choose what shows. The landscape framing is kept "
+                     + "for switching back."
+                     + (project.otherShapeFramed ? " Keeping the vertical framing uses what you set before." : ""))
+            }
             Button { confirmClear = true } label: { Label("Clear All", systemImage: "trash").fixedSize() }
                 .help("Start over: take out the clips, the song and the logo (settings stay)")
                 .disabled(project.clips.isEmpty && project.songURL == nil && project.logoURL == nil)
@@ -501,9 +523,10 @@ public struct EditorView: View {
         let editor = project.editor
         p.allowedContentTypes = [UTType(filenameExtension: editor.fileExtension) ?? .xml]
         p.directoryURL = project.exportFolder
-        p.nameFieldStringValue = project.projectName + "." + editor.fileExtension
+        p.nameFieldStringValue = project.exportName + "." + editor.fileExtension
         p.message = editor.importHint
-        if p.runModal() == .OK, let url = p.url { project.export(to: url, editor: editor) }
+        let both = bothCheckbox(p)
+        if p.runModal() == .OK, let url = p.url { project.export(to: url, editor: editor, both: remember(both)) }
     }
 
     func videoPanel() {
@@ -512,9 +535,32 @@ public struct EditorView: View {
         let p = NSSavePanel()
         p.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
         p.directoryURL = project.exportFolder
-        p.nameFieldStringValue = project.projectName + ".mp4"
-        p.message = "1080×1920 H.264 with the song, ready to post. No stabilization or grading: use your editor for those."
-        if p.runModal() == .OK, let url = p.url { Task { await project.renderVideo(to: url) } }
+        p.nameFieldStringValue = project.exportName + ".mp4"
+        p.message = "\(project.shape.width)×\(project.shape.height) H.264 with the song, ready to post. "
+            + "No stabilization or grading: use your editor for those."
+        let both = bothCheckbox(p)
+        if p.runModal() == .OK, let url = p.url {
+            let b = remember(both)
+            Task { await project.renderVideo(to: url, both: b) }
+        }
+    }
+
+    /// "Vertical and landscape side by side" under a save panel (remembered).
+    func bothCheckbox(_ p: NSSavePanel) -> NSButton {
+        let b = NSButton(checkboxWithTitle: "Vertical and landscape side by side (\"… vertical\", \"… landscape\")",
+                         target: nil, action: nil)
+        b.state = UserDefaults.standard.bool(forKey: "exportBoth") ? .on : .off
+        b.sizeToFit()
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: b.frame.width + 24, height: b.frame.height + 16))
+        b.frame.origin = NSPoint(x: 12, y: 8)
+        box.addSubview(b)
+        p.accessoryView = box
+        return b
+    }
+
+    func remember(_ b: NSButton) -> Bool {
+        UserDefaults.standard.set(b.state == .on, forKey: "exportBoth")
+        return b.state == .on
     }
 
     // MARK: The video track, on the song's time scale above the waveform

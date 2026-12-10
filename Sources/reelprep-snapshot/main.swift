@@ -42,6 +42,13 @@ MainActor.assumeIsolated {
             if project.clips.count > 1 { project.selectedClip = project.clips[1].url }
             render(RootView(project: project).background(Color(nsColor: .windowBackgroundColor)),
                    size: CGSize(width: 1400, height: 900), to: args[1] + "-editor.png")
+            // The same reel in landscape, then cropped back to vertical.
+            project.switchShape(to: .landscape, crop: false)
+            render(RootView(project: project).background(Color(nsColor: .windowBackgroundColor)),
+                   size: CGSize(width: 1400, height: 900), to: args[1] + "-landscape.png")
+            project.switchShape(to: .vertical, crop: true)
+            render(RootView(project: project).background(Color(nsColor: .windowBackgroundColor)),
+                   size: CGSize(width: 1400, height: 900), to: args[1] + "-cropped.png")
             print(project.notices.joined(separator: "\n"))
         case "export" where args.count >= 3:
             // Exercise the app's export: zoom/pan the first clip, slide the second one's window.

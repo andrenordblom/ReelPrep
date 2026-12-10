@@ -271,7 +271,7 @@ struct CutContext {
     }
 }
 
-/// The 9:16 preview, as tall as the window: drag to pan, pinch to zoom, rotate with two fingers to straighten a
+/// The reel's frame (9:16 or 16:9), as big as the pane: drag to pan, pinch to zoom, rotate with two fingers to straighten a
 /// clip that is a degree or two off (the sliders are in `FramingControls`, under the clip's filmstrip). Logo where it shows.
 struct CutPreviewView: View {
     @Bindable var project: ReelProject
@@ -284,8 +284,9 @@ struct CutPreviewView: View {
         let r = project.reframe(for: clip)
         return GeometryReader { geo in
             // As tall as the pane allows, and never wider than it.
-            let w = max(120, min(geo.size.width - 8, (geo.size.height - 8) * 9 / 16)), h = w * 16 / 9, k = h / 1920
-            let (rw, rh) = r.renderedSize(w: Double(clip.width), h: Double(clip.height))
+            let shape = project.shape, a = shape.aspect
+            let w = max(120, min(geo.size.width - 8, (geo.size.height - 8) * a)), h = w / a, k = h / Double(shape.height)
+            let (rw, rh) = r.renderedSize(w: Double(clip.width), h: Double(clip.height), frameW: Double(shape.width), frameH: Double(shape.height))
             VStack(spacing: 8) {
                 ZStack {
                     Color.black
@@ -307,7 +308,7 @@ struct CutPreviewView: View {
                         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !inside)) { _ in
                             let f = inside ? cut.reelFrame(atPlayerSeconds: cutPlayer.player.currentTime().seconds) : s.startFrame
                             if cut.logoShown(at: f) {
-                                Image(nsImage: img).resizable().scaledToFit().frame(width: w * project.settings.logoWidth)
+                                Image(nsImage: img).resizable().scaledToFit().frame(width: min(w, h) * project.settings.logoWidth)
                             }
                         }
                         .allowsHitTesting(false)
@@ -336,17 +337,15 @@ struct CutPreviewView: View {
                     .onChanged { g in
                         if dragStart == nil { dragStart = r }
                         let base = dragStart!
-                        project.reframes[clip.url] = Reframe(zoom: base.zoom, dx: base.dx + g.translation.width / k,
-                                                             dy: base.dy + g.translation.height / k, angle: base.angle, push: base.push)
-                            .clamped(w: Double(clip.width), h: Double(clip.height))
+                        project.setFraming(Reframe(zoom: base.zoom, dx: base.dx + g.translation.width / k,
+                                                   dy: base.dy + g.translation.height / k, angle: base.angle, push: base.push), for: clip)
                     }
                     .onEnded { _ in dragStart = nil })
                 .simultaneousGesture(MagnifyGesture()
                     .onChanged { g in
                         if dragStart == nil { dragStart = r }
                         let base = dragStart!
-                        project.reframes[clip.url] = Reframe(zoom: base.zoom * g.magnification, dx: base.dx, dy: base.dy, angle: base.angle, push: base.push)
-                            .clamped(w: Double(clip.width), h: Double(clip.height))
+                        project.setFraming(Reframe(zoom: base.zoom * g.magnification, dx: base.dx, dy: base.dy, angle: base.angle, push: base.push), for: clip)
                     }
                     .onEnded { _ in dragStart = nil })
                 .simultaneousGesture(RotateGesture()
@@ -356,8 +355,7 @@ struct CutPreviewView: View {
                         let base = dragStart!
                         // Half speed and 0.1° steps: the fixes are small.
                         let a = ((base.angle - g.rotation.degrees / 2) * 10).rounded() / 10
-                        project.reframes[clip.url] = Reframe(zoom: base.zoom, dx: base.dx, dy: base.dy, angle: a, push: base.push)
-                            .clamped(w: Double(clip.width), h: Double(clip.height))
+                        project.setFraming(Reframe(zoom: base.zoom, dx: base.dx, dy: base.dy, angle: a, push: base.push), for: clip)
                     }
                     .onEnded { _ in dragStart = nil; project.levelGrid = false })
                 .help("Drag to move the framing, pinch to zoom, rotate with two fingers to straighten")
@@ -485,7 +483,7 @@ struct CutDetailView: View {
     }
 }
 
-/// How the selected cut sits in the 9:16 frame: zoom and tilt, under the clip in the centre pane. The tilt
+/// How the selected cut sits in the reel's frame: zoom, left-right position and tilt, under the clip in the centre pane. The tilt
 /// straightens a clip shot a degree or two off; the crop follows, so no corner ever shows.
 struct FramingControls: View {
     @Bindable var project: ReelProject
@@ -506,6 +504,24 @@ struct FramingControls: View {
                 Button("Centre") { set(Reframe(angle: r.angle, push: r.push)) }
                     .disabled(r.zoom == 1 && r.dx == 0 && r.dy == 0)
                     .help("Back to the middle at zoom 100 % (the tilt stays). Drag the preview to move the framing.")
+            }
+            // Where a clip wider than the frame sits, left to right (a landscape clip in the vertical reel).
+            let range = r.horizontalRange(w: Double(clip.width), h: Double(clip.height), in: project.shape)
+            if range.upperBound - range.lowerBound > 1 {
+                GridRow {
+                    Text("Position").foregroundStyle(.secondary)
+                    Image(systemName: "arrow.left.to.line").foregroundStyle(.secondary)
+                    // The slider is where the frame looks: right shows the right of the clip (its centre moves left).
+                    Slider(value: Binding(get: { -r.dx }, set: { v in set(Reframe(zoom: r.zoom, dx: -v, dy: r.dy, angle: r.angle, push: r.push)) }),
+                           in: -range.upperBound...(-range.lowerBound))
+                    Image(systemName: "arrow.right.to.line").foregroundStyle(.secondary)
+                    Text(String(format: "%+.0f %%", range.upperBound > 0 ? -r.dx / range.upperBound * 100 : 0))
+                        .font(.callout.monospacedDigit()).frame(width: 48, alignment: .trailing)
+                    Button("Middle") { set(Reframe(zoom: r.zoom, dx: 0, dy: r.dy, angle: r.angle, push: r.push)) }
+                        .disabled(abs(r.dx) < 0.5)
+                        .help("The middle of the clip, left to right")
+                }
+                .help("Which part of the clip shows, left to right. Or drag the preview.")
             }
             GridRow {
                 Text("Tilt").foregroundStyle(.secondary)
@@ -558,8 +574,5 @@ struct FramingControls: View {
         set(Reframe(zoom: r.zoom, dx: r.dx, dy: r.dy, angle: (angle * 10).rounded() / 10, push: r.push))
     }
 
-    func set(_ r: Reframe) {
-        let t = r.clamped(w: Double(clip.width), h: Double(clip.height))
-        project.reframes[clip.url] = t == .centred ? nil : t
-    }
+    func set(_ r: Reframe) { project.setFraming(r, for: clip) }
 }

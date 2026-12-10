@@ -29,7 +29,12 @@ public final class ReelProject {
     public let beats = BeatEditorModel()
     /// Where the user put each clip's window (seconds from the clip's start) and its framing.
     public var inPoints: [URL: Double] = [:] { didSet { edited() } }
+    /// The framing in the reel's current shape; the other shape's waits in `shelvedReframes` (each shape keeps its own).
     public var reframes: [URL: Reframe] = [:] { didSet { edited() } }
+    /// The reel's frame: vertical (9:16) or landscape (16:9). Change it with `switchShape`.
+    public private(set) var shape: ReelShape = .vertical { didSet { edited() } }
+    /// The framing in the other shape, kept for switching back and for exporting both.
+    public private(set) var shelvedReframes: [URL: Reframe] = [:] { didSet { edited() } }
     /// Cut lengths in half beats the user set by dragging a cut's edge on the timeline (5 = 2½ beats).
     public var halfBeatCounts: [URL: Int] = [:] { didSet { edited() } }
     /// Clips played backwards (their window, last frame first).
@@ -54,6 +59,7 @@ public final class ReelProject {
     /// a slider) are one step: a step ends after 0.6 s without changes.
     struct EditState {
         var clipURLs: [URL], clips: [ClipInfo], excluded: Set<URL>, inPoints: [URL: Double], reframes: [URL: Reframe]
+        var shape: ReelShape = .vertical, shelvedReframes: [URL: Reframe] = [:]
         var halfBeatCounts: [URL: Int], reversed: Set<URL>, settings: PlanSettings, beats: BeatList
     }
     @ObservationIgnored private var undoStack: [EditState] = []
@@ -87,7 +93,8 @@ public final class ReelProject {
     }
 
     var state: EditState {
-        EditState(clipURLs: clipURLs, clips: clips, excluded: excluded, inPoints: inPoints, reframes: reframes, halfBeatCounts: halfBeatCounts,
+        EditState(clipURLs: clipURLs, clips: clips, excluded: excluded, inPoints: inPoints, reframes: reframes,
+                  shape: shape, shelvedReframes: shelvedReframes, halfBeatCounts: halfBeatCounts,
                   reversed: reversed, settings: settings, beats: beats.beats)
     }
 
@@ -135,6 +142,8 @@ public final class ReelProject {
         excluded = s.excluded
         inPoints = s.inPoints
         reframes = s.reframes
+        shape = s.shape
+        shelvedReframes = s.shelvedReframes
         halfBeatCounts = s.halfBeatCounts
         reversed = s.reversed
         settings = s.settings
@@ -234,6 +243,7 @@ public final class ReelProject {
         excluded.remove(url)
         inPoints[url] = nil
         reframes[url] = nil
+        shelvedReframes[url] = nil
         halfBeatCounts[url] = nil
         reversed.remove(url)
         if selectedClip == url { selectedClip = nil }
@@ -273,6 +283,7 @@ public final class ReelProject {
         excluded = []
         inPoints = [:]
         reframes = [:]
+        shelvedReframes = [:]
         halfBeatCounts = [:]
         reversed = []
         songURL = nil
@@ -590,8 +601,41 @@ public final class ReelProject {
     }
 
     public func reframe(for clip: ClipInfo) -> Reframe {
-        (reframes[clip.url] ?? .centred).clamped(w: Double(clip.width), h: Double(clip.height))
+        (reframes[clip.url] ?? .centred).clamped(w: Double(clip.width), h: Double(clip.height), in: shape)
     }
+
+    /// A clip's framing in either shape: the current one's, the other's as kept, or (never framed in that
+    /// shape) the current framing carried over, the middle of it kept.
+    public func framing(of clip: ClipInfo, in s: ReelShape) -> Reframe {
+        if s == shape { return reframe(for: clip) }
+        if let r = shelvedReframes[clip.url] { return r.clamped(w: Double(clip.width), h: Double(clip.height), in: s) }
+        return reframe(for: clip).carried(w: Double(clip.width), h: Double(clip.height), from: shape, to: s)
+    }
+
+    /// Sets a clip's framing in the current shape (clamped; centred is stored as none).
+    public func setFraming(_ r: Reframe, for clip: ClipInfo) {
+        let t = r.clamped(w: Double(clip.width), h: Double(clip.height), in: shape)
+        reframes[clip.url] = t == .centred ? nil : t
+    }
+
+    /// Switches the reel to `new`: the current framing is kept for switching back. `crop`: every clip's framing in
+    /// `new` is made again from the current one (landscape to vertical: a crop down the middle of the landscape
+    /// framing, zoom and tilt kept); otherwise the framing `new` had is used, and clips never framed in it are cropped.
+    public func switchShape(to new: ReelShape, crop: Bool) {
+        guard new != shape else { return }
+        var next: [URL: Reframe] = [:]
+        for c in clips where !c.isPlaceholder {
+            let r = crop || shelvedReframes[c.url] == nil ? reframe(for: c).carried(w: Double(c.width), h: Double(c.height), from: shape, to: new)
+                                                          : shelvedReframes[c.url]!
+            if r != .centred { next[c.url] = r }
+        }
+        shelvedReframes = reframes
+        reframes = next
+        shape = new
+    }
+
+    /// Whether the other shape has framing of its own (so switching can keep it instead of cropping again).
+    public var otherShapeFramed: Bool { !shelvedReframes.isEmpty }
 
     public var projectName: String {
         guard let first = clipURLs.first else { return "Reel" }
@@ -611,7 +655,8 @@ public final class ReelProject {
 
     /// The reel as a timeline (cuts, framing, logo, song), for the FCPXML or the video render. `forFinalCut`
     /// hands files with "%" in their names over as clean-named links (Final Cut freezes on them).
-    func timeline(name: String, forFinalCut: Bool) throws -> FCPTimeline? {
+    func timeline(name: String, forFinalCut: Bool, shape s: ReelShape? = nil) throws -> FCPTimeline? {
+        let s = s ?? shape
         guard var song else { return nil }
         let plan = self.plan
         guard !plan.slots.isEmpty else { return nil }
@@ -620,31 +665,56 @@ public final class ReelProject {
         var logoOpt = logo
         if forFinalCut { _ = try ReelExporter.prepareMedia(clips: &exportClips, song: &song, logo: &logoOpt) }
         var transforms: [Int: FCPTransform] = [:]
-        for (i, c) in reel.enumerated() { transforms[i] = reframe(for: c).fcpTransform(w: Double(c.width), h: Double(c.height)) }
+        for (i, c) in reel.enumerated() { transforms[i] = framing(of: c, in: s).fcpTransform(w: Double(c.width), h: Double(c.height), in: s) }
         return ReelTimelineBuilder.timeline(plan: plan, clips: exportClips, song: song, logo: logoOpt,
-                                            settings: settings, projectName: name, transforms: transforms)
+                                            settings: settings, projectName: name, transforms: transforms, format: s.format)
     }
 
     /// Progress of a video render (0...1), nil when none is running.
     public var renderProgress: Double?
 
-    /// Renders the reel to a video file (no stabilization or grading) and shows it in the Finder.
-    public func renderVideo(to url: URL) async {
+    /// The files to write for `url`: just it in the reel's shape, or with `both` one per shape side by side in its
+    /// folder ("Name vertical.mp4", "Name landscape.mp4").
+    public func targets(_ url: URL, both: Bool) -> [(URL, ReelShape)] {
+        guard both else { return [(url, shape)] }
+        let ext = url.pathExtension, folder = url.deletingLastPathComponent()
+        var base = url.deletingPathExtension().lastPathComponent
+        for s in ReelShape.allCases where base.lowercased().hasSuffix(" " + s.rawValue) { base = String(base.dropLast(s.rawValue.count + 1)) }
+        return [ReelShape.vertical, .landscape].map { s in
+            (folder.appendingPathComponent("\(base) \(s.rawValue)").appendingPathExtension(ext), s)
+        }
+    }
+
+    /// The name offered for an export: the project's, with "landscape" when the reel is landscape.
+    public var exportName: String { shape == .landscape ? projectName + " landscape" : projectName }
+
+    /// Renders the reel to a video file (no stabilization or grading) and shows it in the Finder; with `both`,
+    /// the vertical and the landscape reel side by side.
+    public func renderVideo(to url: URL, both: Bool = false) async {
         guard renderProgress == nil else { return }
+        let jobs = targets(url, both: both)
         do {
-            guard let timeline = try timeline(name: url.deletingPathExtension().lastPathComponent, forFinalCut: false) else {
-                exportMessage = "No cuts to export."
-                return
+            var timelines: [(URL, FCPTimeline)] = []
+            for (u, s) in jobs {
+                guard let t = try timeline(name: u.deletingPathExtension().lastPathComponent, forFinalCut: false, shape: s) else {
+                    exportMessage = "No cuts to export."
+                    return
+                }
+                timelines.append((u, t))
             }
             renderProgress = 0
             exportMessage = nil
             let start = Date()
-            try await ReelRenderer.render(timeline, to: url) { p in
-                Task { @MainActor in if self.renderProgress != nil { self.renderProgress = p } }
+            for (n, (u, t)) in timelines.enumerated() {
+                let share = 1.0 / Double(timelines.count)
+                try await ReelRenderer.render(t, to: u) { p in
+                    Task { @MainActor in if self.renderProgress != nil { self.renderProgress = (Double(n) + p) * share } }
+                }
             }
             renderProgress = nil
-            exportMessage = String(format: "Wrote %@ in %.0f s.", url.lastPathComponent, Date().timeIntervalSince(start))
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            exportMessage = String(format: "Wrote %@ in %.0f s.", timelines.map { $0.0.lastPathComponent }.joined(separator: " and "),
+                                   Date().timeIntervalSince(start))
+            NSWorkspace.shared.activateFileViewerSelecting(timelines.map(\.0))
         } catch {
             renderProgress = nil
             exportMessage = "Export failed: \(error)"
@@ -652,29 +722,34 @@ public final class ReelProject {
     }
 
     /// Writes the reel for `editor` (the chosen one by default) to `url` and opens it there: FCPXML for
-    /// Final Cut Pro, Final Cut Pro 7 XML for Premiere Pro and DaVinci Resolve.
-    public func export(to url: URL, editor: Editor? = nil, open: Bool = true) {
+    /// Final Cut Pro, Final Cut Pro 7 XML for Premiere Pro and DaVinci Resolve. With `both`, the vertical and the
+    /// landscape reel side by side (two projects).
+    public func export(to url: URL, editor: Editor? = nil, open: Bool = true, both: Bool = false) {
         let editor = editor ?? self.editor
+        var wrote: [String] = [], opened = ""
         do {
-            guard var timeline = try timeline(name: url.deletingPathExtension().lastPathComponent,
-                                              forFinalCut: editor == .finalCut) else {
-                exportMessage = "No cuts to export."
-                return
-            }
-            if editor == .finalCut {
-                if let p = defaults.string(forKey: "libraryPath"), FileManager.default.fileExists(atPath: p) {
-                    timeline.libraryLocation = URL(fileURLWithPath: p)
-                } else {
-                    timeline.libraryLocation = ReelExporter.mostRecentLibrary()
+            for (u, s) in targets(url, both: both) {
+                guard var timeline = try timeline(name: u.deletingPathExtension().lastPathComponent,
+                                                  forFinalCut: editor == .finalCut, shape: s) else {
+                    exportMessage = "No cuts to export."
+                    return
+                }
+                if editor == .finalCut {
+                    if let p = defaults.string(forKey: "libraryPath"), FileManager.default.fileExists(atPath: p) {
+                        timeline.libraryLocation = URL(fileURLWithPath: p)
+                    } else {
+                        timeline.libraryLocation = ReelExporter.mostRecentLibrary()
+                    }
+                }
+                try ReelExporter.write(timeline, to: u, for: editor)
+                wrote.append(u.lastPathComponent)
+                guard open else { continue }
+                opened = try ReelExporter.open(u, in: editor)
+                if editor == .finalCut, editor.installedApp != nil, let l = timeline.libraryLocation {
+                    opened += " into the library \(l.deletingPathExtension().lastPathComponent)"
                 }
             }
-            try ReelExporter.write(timeline, to: url, for: editor)
-            guard open else { exportMessage = "Wrote \(url.lastPathComponent)."; return }
-            var done = try ReelExporter.open(url, in: editor)
-            if editor == .finalCut, editor.installedApp != nil, let l = timeline.libraryLocation {
-                done += " into the library \(l.deletingPathExtension().lastPathComponent)"
-            }
-            exportMessage = "Wrote \(url.lastPathComponent) and \(done)."
+            exportMessage = "Wrote \(wrote.joined(separator: " and "))" + (opened.isEmpty ? "." : " and \(opened).")
         } catch {
             exportMessage = "Export failed: \(error)"
         }
@@ -696,6 +771,9 @@ public final class ReelProject {
         d.logo = logoURL?.path
         d.inPoints = Dictionary(uniqueKeysWithValues: inPoints.map { (ReelDocument.key($0.key), $0.value) })
         d.reframes = Dictionary(uniqueKeysWithValues: reframes.map { (ReelDocument.key($0.key), $0.value) })
+        d.shape = shape
+        d.otherReframes = shelvedReframes.isEmpty ? nil
+            : Dictionary(uniqueKeysWithValues: shelvedReframes.map { (ReelDocument.key($0.key), $0.value) })
         d.halfBeatCounts = Dictionary(uniqueKeysWithValues: halfBeatCounts.map { (ReelDocument.key($0.key), $0.value) })
         d.reversed = reversed.map(ReelDocument.key).sorted()
         d.settings = settings
@@ -775,6 +853,8 @@ public final class ReelProject {
         excluded = Set(doc.excluded.map(ReelDocument.url))
         inPoints = urls(doc.inPoints)
         reframes = urls(doc.reframes)
+        shape = doc.shape ?? .vertical
+        shelvedReframes = urls(doc.otherReframes ?? [:])
         halfBeatCounts = urls(doc.halfBeatCounts)
         settings = doc.settings
         if let b = doc.beats, beats.songURL != nil { beats.restore(BeatList(b, duration: beats.beats.duration)) }
@@ -840,8 +920,9 @@ public final class ReelProject {
             // A missing (or repeated) clip keeps its place as an empty slot.
             if let u = cut.url, let c = loaded[u], placed.insert(u).inserted { cutClips.append(c) } else { cutClips.append(.placeholder()) }
         }
+        let fileShape = ReelShape(width: reel.width ?? 1080, height: reel.height ?? 1920)
         let e = ReelImport.edit(from: reel, clips: cutClips, beats: beats.beats.times, songDuration: song.duration.seconds,
-                                settings: settings, logo: logo)
+                                settings: settings, logo: logo, frameWidth: fileShape.width, frameHeight: fileShape.height)
         let rest = clips.filter { !placed.contains($0.url) }
         clips = cutClips + rest
         excluded = Set(rest.map(\.url))
@@ -849,6 +930,8 @@ public final class ReelProject {
         halfBeatCounts = byURL(e.halfBeatCounts)
         inPoints = byURL(e.inPoints)
         reframes = byURL(e.reframes)
+        shape = fileShape
+        shelvedReframes = [:]
         settings = e.settings
         reversed = Set(e.reversed.map { cutClips[$0].url })
         selectedClip = cutClips.first { !$0.isPlaceholder }?.url

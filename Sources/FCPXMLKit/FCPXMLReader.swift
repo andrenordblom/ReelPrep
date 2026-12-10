@@ -20,6 +20,9 @@ public struct FCPImportedReel: Sendable {
         public var scaleEnd: Double?
     }
     public var projectName = ""
+    /// The project's frame size (its sequence's format); nil when the file doesn't say.
+    public var width: Int?
+    public var height: Int?
     public var cuts: [Cut] = []
     public var song: URL?
     /// Seconds into the song at the reel's first frame.
@@ -73,6 +76,11 @@ public enum FCPXMLReader {
 
         var reel = FCPImportedReel()
         reel.projectName = project.attr("name") ?? ""
+        if let fid = (try? project.nodes(forXPath: "sequence").first as? XMLElement)??.attr("format"),
+           let f = try doc.nodes(forXPath: "//resources/format[@id='\(fid)']").first as? XMLElement {
+            reel.width = f.attr("width").flatMap(Int.init)
+            reel.height = f.attr("height").flatMap(Int.init)
+        }
         for item in spine.children?.compactMap({ $0 as? XMLElement }) ?? [] {
             let offset = seconds(item.attr("offset")) ?? 0
             let duration = seconds(item.attr("duration")) ?? 0

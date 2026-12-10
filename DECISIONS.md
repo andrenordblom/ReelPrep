@@ -231,3 +231,22 @@ Choices made here:
   them. Every lookup of a cut's clip in the UI now skips a cut whose clip isn't there.
 - The reel then reopened at launch, because the saved edit was never told about Clear All. Clear All now moves
   the shoot's saved edit to the Trash (recoverable) and forgets the last reel, so it starts truly fresh.
+
+## 2026-12-10 — Landscape, and cropping it to vertical
+
+- The user: a landscape mode doing the same things in 16:9, then a crop into vertical when done (suggested on
+  switching), with the clip editor placing the landscape clip left to right in the vertical crop. Going back
+  to landscape must not take on the vertical positions. And both formats exported side by side.
+- One reel, two framings: the current format's framing plus the other's kept aside (`shelvedReframes`), saved
+  in the edit (`shape`, `otherReframes`; older edits open vertical). Cuts, in-points, lengths and logo
+  settings are shared: only the framing differs.
+- Crop to vertical (`Reframe.carried`): the clip point in the middle of the landscape frame stays in the
+  middle, zoom (over each frame's fill), tilt and zoom effect kept, then clamped. For a 16:9 clip that is the
+  centre crop of the landscape frame scaled to 1920 high. Offered as a dialog on switching to vertical, with
+  "Keep the Vertical Framing" when the vertical one was set before. Clips never framed vertically are cropped
+  either way, so "export both" without visiting vertical gives the middle crop.
+- A Position slider (left-right) under the clip shows when the clip has room to move sideways.
+- The logo's width share is of the frame's short side, so it is the same size in both formats (vertical
+  unchanged). Reading an FCPXML takes the format from the project's sequence.
+- Export both: a save-panel checkbox writes "Name vertical" and "Name landscape" next to each other (FCPXML /
+  FCP7 XML, or two .mp4 renders one after the other).

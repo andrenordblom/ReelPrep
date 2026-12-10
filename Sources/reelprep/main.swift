@@ -41,6 +41,7 @@ Options:
   --open                 Open the result in the editor (Resolve: started, the file shown to import).
   --render <file.mp4>    Render the reel to a video file instead (no grading or stabilization; .mp4 or .mov).
                          With --out as well, the project file is written too.
+  --landscape            A 16:9 landscape reel (1920×1080) instead of the vertical 9:16 one.
   --tilt D               Tilt every cut D degrees (counter-clockwise), cropped to fill.
   --zoom-effect P        A slow zoom over every cut: P percent in (or out, when negative).
   --reverse N[,M…]       Play these clips backwards (numbers in clip order, from 1).
@@ -63,6 +64,7 @@ struct Options {
     var editor = Editor.finalCut
     var render: String?
     var tilt = 0.0, push = 0.0
+    var shape = ReelShape.vertical
     var reverse: Set<Int> = []
     var detect = false
     var library: String?
@@ -116,6 +118,7 @@ func parse(_ args: [String]) throws -> Options {
         case "--write-beats": o.writeBeats = try value(a)
         case "--no-stabilize": o.settings.stabilize = false
         case "--fixed": o.settings.fixedCuts = true
+        case "--landscape": o.shape = .landscape
         case "--detect": o.detect = true
         case "--library": o.library = try value(a)
         case "--min-cut":
@@ -274,12 +277,12 @@ func fmt(_ s: Double) -> String { String(format: "%.2f s", s) }
     var transforms: [Int: FCPTransform] = [:]
     if o.tilt != 0 || o.push != 0 {
         for (i, c) in clips.enumerated() {
-            transforms[i] = Reframe(angle: o.tilt, push: o.push).clamped(w: Double(c.width), h: Double(c.height))
-                .fcpTransform(w: Double(c.width), h: Double(c.height))
+            transforms[i] = Reframe(angle: o.tilt, push: o.push).clamped(w: Double(c.width), h: Double(c.height), in: o.shape)
+                .fcpTransform(w: Double(c.width), h: Double(c.height), in: o.shape)
         }
     }
     var timeline = ReelTimelineBuilder.timeline(plan: plan, clips: clips, song: song, logo: logo, settings: o.settings,
-                                                projectName: name, transforms: transforms)
+                                                projectName: name, transforms: transforms, format: o.shape.format)
     // Import straight into a library, so Final Cut doesn't ask which one.
     var libraryURL: URL?
     if let l = o.library ?? defaults.string(forKey: "libraryPath") {

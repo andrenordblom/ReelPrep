@@ -99,4 +99,56 @@ import FCPXMLKit
         p.beats.undo()   // ⌘Z in the beat editor goes to the project's history
         #expect(p.beats.beats.times == [1, 2])
     }
+
+    @Test func eachShapeKeepsItsOwnFramingAndCropsFromLandscape() throws {
+        let p = ReelProject()
+        let a = clip("A"), b = clip("B")
+        let wide = ClipInfo(url: URL(fileURLWithPath: "/tmp/W.mov"), name: "W", duration: RationalTime(10), frameDuration: .fd30,
+                            fps: 30, width: 3840, height: 2160)
+        p.setClipsForTesting([a, b, wide])
+        p.switchShape(to: .landscape, crop: false)
+        #expect(p.shape == .landscape)
+        p.setFraming(Reframe(zoom: 1.4, dx: 200), for: wide)
+        let landscape = p.reframe(for: wide)
+
+        // Crop to vertical: the middle of the landscape framing; then position it left to right.
+        p.switchShape(to: .vertical, crop: true)
+        #expect(p.shape == .vertical)
+        #expect(abs(p.reframe(for: wide).dx - 200 * 16 / 9) < 1e-6 && p.reframe(for: wide).zoom == 1.4)
+        p.setFraming(Reframe(zoom: 1.4, dx: -900), for: wide)
+        let vertical = p.reframe(for: wide)
+
+        // Back to landscape: the landscape framing as it was, not the vertical position.
+        p.switchShape(to: .landscape, crop: false)
+        #expect(p.reframe(for: wide) == landscape)
+        #expect(p.framing(of: wide, in: .vertical) == vertical)
+        // And to vertical again without cropping: the vertical position as set.
+        p.switchShape(to: .vertical, crop: false)
+        #expect(p.reframe(for: wide) == vertical)
+
+        // Saved and opened: the shape and both framings.
+        let doc = p.document
+        #expect(doc.shape == .vertical && doc.otherReframes?[ReelDocument.key(wide.url)] == landscape)
+        let decoded = try JSONDecoder().decode(ReelDocument.self, from: JSONEncoder().encode(doc))
+        #expect(decoded == doc)
+        // An edit saved before landscape existed opens vertical.
+        var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(doc)) as! [String: Any]
+        old["shape"] = nil; old["otherReframes"] = nil
+        let older = try JSONDecoder().decode(ReelDocument.self, from: JSONSerialization.data(withJSONObject: old))
+        #expect(older.shape == nil && older.otherReframes == nil)
+
+        // Undo takes the switches back too (quick changes are one step: here all of them).
+        p.undo()
+        #expect(p.shape == .vertical && p.reframes.isEmpty && p.shelvedReframes.isEmpty)
+        p.redo()
+        #expect(p.reframe(for: wide) == vertical && p.framing(of: wide, in: .landscape) == landscape)
+    }
+
+    @Test func bothFormatsAreWrittenSideBySide() {
+        let p = ReelProject()
+        let t = p.targets(URL(fileURLWithPath: "/tmp/x/Main Street 1 landscape.mp4"), both: true)
+        #expect(t.map(\.0.lastPathComponent) == ["Main Street 1 vertical.mp4", "Main Street 1 landscape.mp4"])
+        #expect(t.map(\.1) == [.vertical, .landscape])
+        #expect(p.targets(URL(fileURLWithPath: "/tmp/x/A.fcpxml"), both: false).map(\.0.lastPathComponent) == ["A.fcpxml"])
+    }
 }
