@@ -250,3 +250,19 @@ Choices made here:
   optional so saved settings still read). Reading an FCPXML takes the format from the project's sequence.
 - Export both: a save-panel checkbox writes "Name vertical" and "Name landscape" next to each other (FCPXML /
   FCP7 XML, or two .mp4 renders one after the other).
+
+## 2026-12-17 — Trimming the song in the app
+
+- Asked for: 15–20 s reels from 2–4 minute songs, choosing the part of the song in the app. The planner and the
+  CLI already had it (`songStartBeat`, `maxLength`, `--song-start-beat`, `--max-length`); the app had no way
+  to set them. Now:
+  - A **Length** menu in the settings bar (Full length, 10–60 s presets, then a stepper by the second). Saved with
+    the reel (it is part of `PlanSettings`) but not remembered for new reels, so a short reel never surprises
+    anyone, and tests built on `ReelProject()` don't pick up a limit from the user's defaults.
+  - A green **song start** marker at the reel's start on the timeline: drag it along the song and it snaps to the
+    nearest beat (or the song's first frame). The cuts keep their lengths in beats and move with it.
+  - The waveform dims the song outside the reel. Play started inside the reel stops at its end, and Play at
+    the end starts over from the reel's start; started outside the reel the song plays on, so it can still
+    be listened through to find the part to use.
+- Nothing changed in the export: the FCPXML and the FCP7 XML already start the song at the reel's start and
+  end it with the reel, and the video render already fades it out over the reel's last second.

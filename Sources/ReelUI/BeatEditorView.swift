@@ -21,6 +21,8 @@ public struct BeatEditorView: View {
     var controlsBelow: Bool
     /// ⌫ with no beats selected (in the app: remove the selected cut).
     var onDeleteWithoutBeats: (() -> Void)?
+    /// The part of the song the reel uses, in song seconds (in the app); the rest of the waveform is dimmed.
+    var reelRange: ClosedRange<Double>?
     @FocusState private var focused: Bool
     @State private var dragging: Int?
     @State private var scrubbing = false
@@ -30,7 +32,7 @@ public struct BeatEditorView: View {
 
     public init(model: BeatEditorModel, staticRender: Bool = false, allowsOpen: Bool = true,
                 topLaneHeight: Double = 0, extraWidth: Double = 0, controlsBelow: Bool = false, onDeleteWithoutBeats: (() -> Void)? = nil,
-                topLane: ((Double) -> AnyView)? = nil) {
+                reelRange: ClosedRange<Double>? = nil, topLane: ((Double) -> AnyView)? = nil) {
         self.model = model
         self.staticRender = staticRender
         self.allowsOpen = allowsOpen
@@ -39,6 +41,7 @@ public struct BeatEditorView: View {
         self.extraWidth = topLane == nil ? 0 : extraWidth
         self.controlsBelow = controlsBelow
         self.onDeleteWithoutBeats = onDeleteWithoutBeats
+        self.reelRange = reelRange
     }
 
     public var body: some View {
@@ -308,6 +311,14 @@ public struct BeatEditorView: View {
                             .foregroundStyle(selected ? Color.orange : Color.accentColor),
                          at: CGPoint(x: x + 2, y: ruler + 2), anchor: .topLeading)
             }
+        }
+
+        // Outside the reel: the song before its start and after its end is dimmed (the reel cuts it there).
+        if let r = reelRange {
+            let shade = GraphicsContext.Shading.color(Color(nsColor: .windowBackgroundColor).opacity(0.65))
+            let a = r.lowerBound * pps, b = r.upperBound * pps
+            if a > 0 { ctx.fill(Path(CGRect(x: 0, y: ruler, width: a, height: size.height - ruler)), with: shade) }
+            if b < size.width { ctx.fill(Path(CGRect(x: b, y: ruler, width: size.width - b, height: size.height - ruler)), with: shade) }
         }
     }
 

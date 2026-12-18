@@ -396,6 +396,23 @@ public final class ReelProject {
                                 settings: settings, inPoints: wanted, halfBeatCounts: counts, reversed: backwards)
     }
 
+    /// Where the reel starts in the song, in song seconds (the beat it starts on, snapped to the frame grid).
+    public var songStart: Double {
+        let p = plan
+        return (p.frameDuration * p.songInFrames).seconds
+    }
+
+    /// Starts the reel on the beat nearest `seconds` of song time, or at the song's first frame if that is nearer.
+    public func setSongStart(near seconds: Double) {
+        var best: Int?
+        var bestDistance = abs(seconds)
+        for (i, t) in beats.beats.times.enumerated() where abs(t - seconds) < bestDistance {
+            best = i
+            bestDistance = abs(t - seconds)
+        }
+        if settings.songStartBeat != best { settings.songStartBeat = best }
+    }
+
     /// Whether the preview plays `url` from its backwards copy (reversed, and the copy is made).
     public func previewBackwards(_ url: URL) -> Bool { reversed.contains(url) && reversedProxies[url] != nil }
 

@@ -30,12 +30,18 @@ public struct EditorView: View {
     @State private var logoDrag: Int64?
     @State private var logoTileTargeted = false
     @State private var songTileTargeted = false
+    /// The song's start is being dragged on the timeline.
+    @State private var songStartDrag = false
 
     public init(project: ReelProject) { self.project = project }
 
     public var body: some View {
         let plan = project.plan
         let _ = planCache.plan = plan
+        // The part of the song the reel uses: dimmed around it, and Play stops at its end.
+        let songIn = (plan.frameDuration * plan.songInFrames).seconds
+        let reelRange: ClosedRange<Double>? = plan.slots.isEmpty ? nil : songIn...(songIn + plan.duration.seconds)
+        let _ = project.beats.playRange = reelRange
         let cut = project.selectedClip.flatMap { url in
             project.clips.first { $0.url == url }.map { CutContext(clip: $0, slot: project.slot(for: url, in: plan), plan: plan,
                                                                   backwards: project.previewBackwards(url)) }
@@ -75,7 +81,7 @@ public struct EditorView: View {
                 Divider()
                 BeatEditorView(model: project.beats, allowsOpen: false, topLaneHeight: 202,
                                extraWidth: 50 + Double(min(project.spilled(plan).count, Self.spillShown) * 58), controlsBelow: true,
-                               onDeleteWithoutBeats: { deleteSelection(plan) }) { pps in
+                               onDeleteWithoutBeats: { deleteSelection(plan) }, reelRange: reelRange) { pps in
                     AnyView(videoLane(plan, pps: pps))
                 }
                 .frame(height: 414)
@@ -441,6 +447,7 @@ public struct EditorView: View {
             }
             Toggle("Fixed", isOn: $project.settings.fixedCuts).toggleStyle(.checkbox).fixedSize()
                 .help("Every cut exactly that many beats (clips that don't fit are left out)")
+            lengthControl
             Picker("Format", selection: Binding(get: { project.shape }, set: { new in
                 if new == .vertical { confirmCrop = true } else { project.switchShape(to: new, crop: false) }
             })) {
@@ -515,6 +522,31 @@ public struct EditorView: View {
             }
         }
         .zIndex(1)
+    }
+
+    /// The reel's longest length: "Full length" (as long as the clips and the song allow) or a number of seconds.
+    /// The reel ends on the last cut that fits, and the song is cut there (fading out over its last second).
+    var lengthControl: some View {
+        HStack(spacing: 2) {
+            Menu {
+                ForEach([10.0, 15, 20, 30, 45, 60], id: \.self) { s in
+                    Button("\(Int(s)) s") { project.settings.maxLength = s }
+                }
+                Divider()
+                Button("Full Length") { project.settings.maxLength = nil }
+            } label: {
+                Text(project.settings.maxLength.map { String(format: "max %.0f s", $0) } ?? "Full length")
+            }
+            .fixedSize()
+            if project.settings.maxLength != nil {
+                Stepper("", value: Binding(get: { project.settings.maxLength ?? 20 },
+                                           set: { project.settings.maxLength = max(3, $0.rounded()) }),
+                        in: 3...600, step: 1)
+                    .labelsHidden()
+            }
+        }
+        .help("Longest reel in seconds: the reel ends on the last cut that fits and the song is cut there. "
+              + "Drag the green marker on the timeline to choose where in the song it starts.")
     }
 
     func exportPanel() {
@@ -613,6 +645,7 @@ public struct EditorView: View {
                     .offset(x: end + 40 + Double(k) * 58, y: 58)
             }
             logoLayer(plan, pps: pps, offset: offset)
+            if !plan.slots.isEmpty { songStartHandle(pps: pps, offset: offset) }
             // Top ruler: the playhead handle's track. Click to jump there, drag to scrub.
             Canvas { ctx, size in
                 // Seconds on top, then the handle's track with its ticks.
@@ -774,6 +807,44 @@ public struct EditorView: View {
             }
             .contextMenu { Button("Leave Out of the Reel") { project.setLeftOut(c.url, true) } }
             .help("\(c.name) doesn't fit the song: drag it into the reel (the cuts move along), or leave it out")
+    }
+
+    /// The green marker at the reel's start: drag it along the song to choose where the reel (and the song in it)
+    /// starts; it snaps to the beats. The cuts follow, keeping their lengths in beats.
+    func songStartHandle(pps: Double, offset: Double) -> some View {
+        VStack(spacing: 0) {
+            Image(systemName: "music.note")
+                .font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 14, height: 14)
+                .background(Color.green, in: Circle())
+            Rectangle().fill(Color.green.opacity(songStartDrag ? 1 : 0.8)).frame(width: 4, height: 126)
+        }
+        .frame(width: 14)
+        .contentShape(Rectangle().inset(by: -4))
+        .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+        .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("lane"))
+            .onChanged { g in
+                songStartDrag = true
+                project.setSongStart(near: max(0, g.location.x / pps))
+            }
+            .onEnded { _ in
+                songStartDrag = false
+                // Play then plays the reel from its new start.
+                if !project.beats.playing { project.beats.seek(to: project.songStart) }
+            })
+        .help("Where the reel starts in the song: drag along the song (snaps to beats)")
+        .contextMenu {
+            Button("Start at the Beat Nearest the Playhead") {
+                project.setSongStart(near: project.beats.playhead)
+                if !project.beats.playing { project.beats.seek(to: project.songStart) }
+            }
+            Button("Start at the Beginning of the Song") {
+                project.settings.songStartBeat = nil
+                if !project.beats.playing { project.beats.seek(to: 0) }
+            }
+            .disabled(project.settings.songStartBeat == nil)
+        }
+        .offset(x: max(0, offset * pps - 7), y: 58)
     }
 
     /// The handle on a cut's right edge: drag to a beat; the cut becomes that many beats long.
