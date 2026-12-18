@@ -56,6 +56,9 @@ for this Mac).
   seconds (10, 15, 20, 30, 45, 60 s from the menu, then ± a second at a time). The reel ends on the last cut that
   fits, and the song is cut there: in the editor's project and in Export Video, where it fades out over its last
   second. Play stops at the reel's end (started from outside the reel, the song plays on).
+- **Loop** (next to Play): plays only the reel's part of the song, from the green start marker to the reel's end,
+  over and over until stopped; the preview follows. Moving the start or changing the length while it loops
+  takes effect at once.
 - **Selected cut** (middle): the clip's filmstrip with the yellow window to slide. **Reverse** plays the
   cut backwards (the window's part of the clip, last frame first); the first time, a backwards preview copy
   is made, which takes a few seconds.

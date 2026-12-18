@@ -266,3 +266,6 @@ Choices made here:
     be listened through to find the part to use.
 - Nothing changed in the export: the FCPXML and the FCP7 XML already start the song at the reel's start and
   end it with the reel, and the video render already fades it out over the reel's last second.
+- The user asked for a **Loop** button: listening to the chosen part over and over without moving the playhead to
+  the green marker by hand. It plays `playRange` from its start; at its end (or if the playhead falls before its
+  start after the start was moved) it seeks back to the start. Play, Stop and Loop again end it.

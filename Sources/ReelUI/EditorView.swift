@@ -434,6 +434,12 @@ public struct EditorView: View {
             }
             .keyboardShortcut(.space, modifiers: [])
             .help("Play the reel with the song; the preview follows (space)")
+            Button { project.beats.toggleLoop() } label: {
+                Label(project.beats.looping ? "Stop Loop" : "Loop", systemImage: project.beats.looping ? "stop.fill" : "repeat")
+                    .fixedSize()
+            }
+            .disabled(plan.slots.isEmpty)
+            .help("Play only the part of the song in the reel, from the green start marker to the reel's end, over and over")
             Stepper(value: $project.settings.beatsPerCut, in: 1...16) {
                 Text(project.settings.fixedCuts ? "Every \(project.settings.beatsPerCut) beats" : "Up to \(project.settings.beatsPerCut) beats")
                     .fixedSize()
