@@ -25,8 +25,9 @@ import Testing
 
     @Test func addingTwiceKeepsOneAndUsingAddsIt() {
         var c = Customer(name: "Acme")
-        #expect(c.addSong("/a.m4a"))
-        #expect(!c.addSong("/a.m4a"))
+        let first = c.addSong("/a.m4a")
+        let again = c.addSong("/a.m4a")
+        #expect(first && !again)
         c.markUsed("/new.m4a", startBeat: 4, now: t0)
         #expect(c.songs.map(\.path) == ["/a.m4a", "/new.m4a"])
         c.removeSong("/a.m4a")
