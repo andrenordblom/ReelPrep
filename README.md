@@ -33,6 +33,22 @@ for this Mac).
   cuts in order with their lengths, in-points, framing, tilt, zoom effect and direction, empty slots, the
   song's start and the logo. The other clips in the same folder come into the library, left out. Changes made
   in Final Cut aren't read, and clips whose names have "%" in them come back as empty slots.
+- **Customers** (under the library, above the logo and the song): a template per customer, so reel after reel
+  for them starts in one click.
+  - **New Customer from This Reel…** saves the reel's logo, settings (cut lengths, longest reel, logos) and
+    format as the customer's template, and starts their music library with the song.
+    **Save This Reel's Logo and Settings for …** updates it; Rename and Delete are in the same menu.
+  - Choosing a customer puts on their logo, settings and format, and a song from their library if the reel has none.
+  - **Music library** (♫ button): every song used for the customer, how often and when last, and which is next.
+    Songs dropped on the window while working for a customer join their library, or add them there
+    (Add Songs…, or drop them on the list). **Use** takes one.
+  - **Rotation** (⏭ button): songs never used come first, then the one used longest ago. A song counts as used
+    when the reel is exported (Export Video or Open in Editor), and keeps the beat it started on, so its part of the
+    song comes back with it.
+  - **Clear All** while working for a customer starts their next reel: their logo and the next song are in place,
+    so only the clips are left to drop.
+  - Kept in ~/Library/Application Support/ReelPrep/Customers, one JSON file per customer (songs by path: a moved
+    song shows as not found).
 - **Library** (left): every clip; the badge is its cut. Right-click to leave a clip out, put it back, or
   remove it.
 - **Timeline** (bottom), on one time scale:

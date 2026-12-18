@@ -21,6 +21,8 @@ public struct ReelDocument: Codable, Equatable, Sendable {
     /// The beats as they were (corrected on the timeline or not); nil: the song's own.
     public var beats: [Double]?
     public var selected: String?
+    /// The customer the reel is for (their id), if any.
+    public var customer: String?
     public var saved: Date?
 
     public init() {}

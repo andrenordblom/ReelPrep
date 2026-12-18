@@ -303,6 +303,8 @@ public struct EditorView: View {
             Text("Drag clips onto the timeline to place them; drag a cut here to leave it out.")
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 4)
             Divider()
+            // Who the reel is for: their logo, settings and music.
+            CustomerBar(project: project)
             // Logo and song: always here at the bottom; drop on them to replace.
             HStack(spacing: 8) {
                 logoTile
@@ -479,7 +481,10 @@ public struct EditorView: View {
                 .disabled(project.clips.isEmpty && project.songURL == nil && project.logoURL == nil)
                 .confirmationDialog("Clear the reel and start over?", isPresented: $confirmClear) {
                     Button("Clear All", role: .destructive) { cutPlayer.stop(); project.clearAll() }
-                } message: { Text("The clips, the song and the logo are taken out, and the saved edit goes to the Trash. Your files are not touched.") }
+                } message: {
+                    Text("The clips, the song and the logo are taken out, and the saved edit goes to the Trash. Your files are not touched."
+                         + (project.customer.map { " The next reel for \($0.name) starts with their logo and the next song." } ?? ""))
+                }
             Spacer()
             if project.loading {
                 ProgressView(value: project.loadingProgress).frame(width: 80)

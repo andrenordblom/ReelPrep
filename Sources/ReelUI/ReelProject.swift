@@ -54,6 +54,13 @@ public final class ReelProject {
     public var levelGrid = false
     @ObservationIgnored private var refreshAgain = false
 
+    /// The customers (templates: logo, settings, music library), by name; and the one this reel is for.
+    public internal(set) var customers: [Customer] = []
+    public internal(set) var customerID: UUID? { didSet { defaults.set(customerID?.uuidString, forKey: "customer") } }
+    public var customer: Customer? { customers.first { $0.id == customerID } }
+    /// Where the customers are kept; nil: not saved (tests).
+    @ObservationIgnored public var customerStore: CustomerStore? = CustomerStore() { didSet { customers = customerStore?.all() ?? [] } }
+
     /// Undo: everything the user edits (the cuts and their order, empty slots, left-out clips, in-points,
     /// framing, cut lengths, logo and cut settings, beats), as snapshots. Changes close together (a drag,
     /// a slider) are one step: a step ends after 0.6 s without changes.
@@ -79,7 +86,8 @@ public final class ReelProject {
     /// How Clear All gets rid of the saved edit (tests delete instead of using the Trash).
     @ObservationIgnored var discard: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
 
-    let defaults = UserDefaults.standard
+    /// Where settings are remembered (tests use their own suite so they don't touch the user's).
+    @ObservationIgnored var defaults = UserDefaults.standard
 
     public init() {
         var s = PlanSettings()
@@ -88,6 +96,8 @@ public final class ReelProject {
         s.fixedCuts = defaults.bool(forKey: "fixedCuts")
         settings = s
         editor = defaults.string(forKey: "editor").flatMap(Editor.init(rawValue:)) ?? .finalCut
+        customers = customerStore?.all() ?? []
+        customerID = defaults.string(forKey: "customer").flatMap(UUID.init(uuidString:)).flatMap { id in customers.contains { $0.id == id } ? id : nil }
         beats.undoHost = self
         settled = state
     }
@@ -226,6 +236,7 @@ public final class ReelProject {
         if let s = songs.first {
             if songURL != nil && songURL != s { newNotices.append("Song replaced by \(s.lastPathComponent).") }
             songURL = s
+            addToCustomerLibrary(songs)
             if songs.count > 1 {
                 newNotices.append("One song per reel: kept \(s.lastPathComponent), left out \(songs.dropFirst().map(\.lastPathComponent).joined(separator: ", ")).")
             }
@@ -272,6 +283,8 @@ public final class ReelProject {
         defaults.removeObject(forKey: "lastProject")
         lastSaved = nil
         clear()
+        // Working for a customer: the next reel starts with their logo, settings and the next song.
+        if customer != nil { applyCustomer(nextSong: true) }
     }
 
     /// Starts a new reel: forgets the clips, the song and the logo; keeps the settings.
@@ -729,6 +742,7 @@ public final class ReelProject {
                 }
             }
             renderProgress = nil
+            markSongUsed()
             exportMessage = String(format: "Wrote %@ in %.0f s.", timelines.map { $0.0.lastPathComponent }.joined(separator: " and "),
                                    Date().timeIntervalSince(start))
             NSWorkspace.shared.activateFileViewerSelecting(timelines.map(\.0))
@@ -766,6 +780,7 @@ public final class ReelProject {
                     opened += " into the library \(l.deletingPathExtension().lastPathComponent)"
                 }
             }
+            markSongUsed()
             exportMessage = "Wrote \(wrote.joined(separator: " and "))" + (opened.isEmpty ? "." : " and \(opened).")
         } catch {
             exportMessage = "Export failed: \(error)"
@@ -796,6 +811,7 @@ public final class ReelProject {
         d.settings = settings
         d.beats = beats.songURL != nil ? beats.beats.times : nil
         d.selected = selectedClip.map(ReelDocument.key)
+        d.customer = customerID?.uuidString
         return d
     }
 
@@ -836,7 +852,10 @@ public final class ReelProject {
     public func reopenLast() async {
         guard clips.isEmpty, songURL == nil, let p = defaults.string(forKey: "lastProject"),
               let data = FileManager.default.contents(atPath: p),
-              let doc = try? JSONDecoder().decode(ReelDocument.self, from: data) else { return }
+              let doc = try? JSONDecoder().decode(ReelDocument.self, from: data) else {
+            if clips.isEmpty, songURL == nil, customer != nil { applyCustomer(nextSong: true) }
+            return
+        }
         await open(doc)
     }
 
@@ -876,6 +895,7 @@ public final class ReelProject {
         settings = doc.settings
         if let b = doc.beats, beats.songURL != nil { beats.restore(BeatList(b, duration: beats.beats.duration)) }
         reversed = Set(doc.reversed.map(ReelDocument.url))
+        if let c = doc.customer.flatMap(UUID.init(uuidString:)), customers.contains(where: { $0.id == c }) { customerID = c }
         selectedClip = doc.selected.map(ReelDocument.url).flatMap { u in clips.contains { $0.url == u } ? u : nil } ?? selectedClip
         recording = true
         clearUndo()
@@ -967,3 +987,118 @@ public final class ReelProject {
         }
     }
 }
+
+// MARK: Customers
+
+extension ReelProject {
+    /// Starts working for `id` (nil: no customer): their logo, settings and format, and (with `nextSong`, or when
+    /// there is no song yet) the next song in their rotation.
+    public func selectCustomer(_ id: UUID?) {
+        customerID = id
+        guard id != nil else { return }
+        applyCustomer(nextSong: songURL == nil)
+    }
+
+    /// Puts the customer's template on the reel: logo, settings (keeping where the song starts), format and,
+    /// with `nextSong`, the next song in the rotation.
+    func applyCustomer(nextSong: Bool) {
+        guard let c = customer else { return }
+        if let l = c.logo, FileManager.default.fileExists(atPath: l) { logoURL = URL(fileURLWithPath: l) }
+        var s = c.settings
+        s.songStartBeat = settings.songStartBeat
+        if settings != s { settings = s }
+        if let shape = c.shape, shape != self.shape { switchShape(to: shape, crop: false) }
+        if nextSong { playNextSong() } else { Task { await refresh() } }
+    }
+
+    /// The next song in the customer's rotation (never used first, then the one used longest ago), starting
+    /// where the last reel with it started.
+    public func playNextSong() {
+        guard let c = customer else { return }
+        let next = c.nextSong(after: songURL?.path) { FileManager.default.fileExists(atPath: $0) }
+        if let next { useSong(next) } else { Task { await refresh() } }
+    }
+
+    /// Uses a song from the customer's library, starting on the beat the last reel with it started on.
+    public func useSong(_ entry: CustomerSong) {
+        let url = URL(fileURLWithPath: entry.path)
+        guard FileManager.default.fileExists(atPath: entry.path) else {
+            notices = ["\(entry.name) wasn't found (moved or deleted?)."]
+            return
+        }
+        beats.stop()
+        if songURL != url {
+            if songURL != nil { notices = ["Song: \(url.lastPathComponent)."] }
+            songURL = url
+        }
+        if settings.songStartBeat != entry.startBeat { settings.songStartBeat = entry.startBeat }
+        Task { await refresh() }
+    }
+
+    /// Adds songs to the customer's library (dropped on the window, or chosen in the library sheet).
+    public func addToCustomerLibrary(_ urls: [URL]) {
+        guard var c = customer else { return }
+        var added = false
+        for u in urls where MediaTypes.kind(of: u) == .audio { added = c.addSong(u.path) || added }
+        if added { saveCustomer(c) }
+    }
+
+    public func removeFromCustomerLibrary(_ path: String) {
+        guard var c = customer else { return }
+        c.removeSong(path)
+        saveCustomer(c)
+    }
+
+    /// After an export: the song counts as used for the customer (to the back of the rotation), with its start.
+    func markSongUsed() {
+        guard var c = customer, let s = songURL else { return }
+        c.markUsed(s.path, startBeat: settings.songStartBeat)
+        saveCustomer(c)
+    }
+
+    /// A new customer from this reel: its logo, settings, format and song.
+    @discardableResult
+    public func newCustomer(named name: String) -> Customer {
+        var c = Customer(name: name.trimmingCharacters(in: .whitespacesAndNewlines), logo: logoURL?.path,
+                         settings: settings, shape: shape)
+        if let s = songURL { c.addSong(s.path) }
+        saveCustomer(c)
+        customerID = c.id
+        return c
+    }
+
+    /// Saves this reel's logo, settings and format as the customer's template (their music library stays).
+    public func updateCustomerFromReel() {
+        guard var c = customer else { return }
+        c.logo = logoURL?.path ?? c.logo
+        c.settings = settings
+        c.settings.songStartBeat = nil
+        c.shape = shape
+        if let s = songURL { c.addSong(s.path) }
+        saveCustomer(c)
+        notices = ["Saved this reel's logo and settings for \(c.name)."]
+    }
+
+    public func renameCustomer(_ name: String) {
+        guard var c = customer else { return }
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        c.name = n
+        saveCustomer(c)
+    }
+
+    /// Deletes the customer (their file to the Trash); the reel stays as it is.
+    public func deleteCustomer() {
+        guard let c = customer else { return }
+        customerStore?.delete(c.id)
+        customers.removeAll { $0.id == c.id }
+        customerID = nil
+    }
+
+    func saveCustomer(_ c: Customer) {
+        if let i = customers.firstIndex(where: { $0.id == c.id }) { customers[i] = c } else { customers.append(c) }
+        customers.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        do { try customerStore?.save(c) } catch { notices.append("Couldn't save \(c.name): \(error.localizedDescription)") }
+    }
+}
+

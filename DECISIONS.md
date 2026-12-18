@@ -269,3 +269,21 @@ Choices made here:
 - The user asked for a **Loop** button: listening to the chosen part over and over without moving the playhead to
   the green marker by hand. It plays `playRange` from its start; at its end (or if the playhead falls before its
   start after the start was moved) it seeks back to the start. Play, Stop and Loop again end it.
+
+## 2026-12-17 — Customers: templates and music libraries
+
+- Asked for: templates per customer with the logo and music, to make several reels in a row for one or more
+  customers, and a music library per customer listing the songs used before (or added), to rotate among.
+- A customer (`ReelCore/Customer.swift`) holds the logo path, `PlanSettings` (without the song start), the format
+  and the songs. One JSON file each in Application Support/ReelPrep/Customers (`CustomerStore`), not in the reel's
+  saved edit: the reel only remembers which customer it is for (`ReelDocument.customer`).
+- The template is saved when asked (New Customer from This Reel, Save … for <name>), not on every change, so trying
+  something on one reel doesn't change the customer. The music library, though, updates by itself: songs dropped
+  while working for the customer are added, and an export marks the song used.
+- Rotation: never-used songs first in the order added, then least recently used; the current song is skipped
+  unless it's the only one. "Used" means exported (Export Video or Open in Editor), not just loaded, so trying a
+  song doesn't use it up. Each song keeps the beat its last reel started on (`startBeat`), so the chosen part of
+  the song comes back with it.
+- Clear All while working for a customer starts their next reel (logo, settings, next song), which is what makes
+  reels in a row quick. Without a customer it behaves as before.
+- `ReelProject.defaults` is now settable so tests use their own UserDefaults suite instead of the user's.
